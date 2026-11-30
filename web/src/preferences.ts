@@ -142,6 +142,17 @@ export function parsePreferences(value: Json | null | undefined): Preferences | 
   }
 }
 
+export function preferenceSetupPending(value: Json | null | undefined): boolean {
+  return value == null || typeof value !== 'object' || Array.isArray(value) || value._themeOnly === true
+}
+
+export function preferencesWithTheme(value: Json | null | undefined, theme: Preferences['theme']): Json {
+  if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    return { theme, _themeOnly: true }
+  }
+  return { ...value, theme }
+}
+
 export function hasInterests(preferences: Preferences): boolean {
   return preferences.sections.length > 0 ||
     preferences.followTopics.some((topic) => topic.trim()) ||

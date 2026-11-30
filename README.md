@@ -331,8 +331,9 @@ Accounts do not use this API; the browser calls Supabase directly.
   sections, topics to follow, city, languages, summary length, topics to mute, theme, sources, and email and
   breaking-news updates. They are saved in the `preferences` column of your profile, and you can change them from the
   profile page. Your sections already take effect: the headlines open on your first pick, and the sidebar lists your
-  picks first. Your sections, topics to follow, city, topics to mute, and sources build the **For you** page. The
-  other answers are stored for features still to come.
+  picks first. Your sections, topics to follow, city, topics to mute, and sources build the **For you** page.
+  Dark, light, and device-matched themes apply across the app; the welcome page previews changes until saved or
+  cancelled, and the profile page can save a theme directly. Some other answers are stored for features still to come.
 - Shows a **For you** page (`/recommendations`) with stories from the sections, topics, and city you chose, combined
   in one feed laid out like the headlines page. A tag on each story says which interest it comes from. The page asks
   you to log in or sign up first, then brings you back (see [Recommendations](#recommendations-for-you)).
