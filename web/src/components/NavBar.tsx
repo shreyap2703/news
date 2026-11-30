@@ -4,6 +4,7 @@ import { displayName, useAuth } from '../auth.ts'
 import { BRIEFING_SETTINGS_ID, useBriefingMenu } from '../briefingMenu.ts'
 import { searchFrom } from '../filters.ts'
 import { useLanguage } from '../language.ts'
+import NavTheme from './NavTheme.tsx'
 import ProfileMenu from './ProfileMenu.tsx'
 
 /** The log in and sign up forms have nothing to search, so the search bar is hidden there. */
@@ -143,6 +144,7 @@ export default function NavBar() {
               <option value="te">తెలుగు</option>
             </select>
           </label>
+          <NavTheme />
           {!loading && (
             user ? (
               <ProfileMenu name={name} email={user.email ?? ''} />

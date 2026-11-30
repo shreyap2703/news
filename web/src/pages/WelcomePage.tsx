@@ -20,8 +20,7 @@ import {
 } from '../preferences.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
 import ThemePicker from '../components/ThemePicker.tsx'
-import { savePreferences } from '../supabase.ts'
-import { useThemePreview } from '../theme.ts'
+import { useTheme } from '../theme.ts'
 import type { Category } from '../types.ts'
 
 const STEPS = ['Interests', 'Reading style', 'Updates'] as const
@@ -88,7 +87,7 @@ function Group({ title, hint, children }: { title: ReactNode; hint?: string; chi
 }
 
 function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: Preferences; firstVisit: boolean }) {
-  const { profile, onProfileSaved } = useAuth()
+  const { profile } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const returnTo = returnPath(location.state)
@@ -100,7 +99,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
   const [categories, setCategories] = useState<Category[]>([])
   const [categoriesError, setCategoriesError] = useState<string | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
-  const setThemePreview = useThemePreview()
+  const { theme, savedTheme, setPreview: setThemePreview, saving: themeSaving, saveProfilePreferences } = useTheme()
 
   useEffect(() => () => setThemePreview(null), [setThemePreview])
 
@@ -133,7 +132,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
     setSave({ status: 'saving' })
     try {
       const sections = chosen.sections.filter((id) => categories.some((category) => category.id === id))
-      onProfileSaved(await savePreferences(user.id, { ...chosen, sections } as unknown as Json))
+      await saveProfilePreferences({ ...chosen, sections } as unknown as Json)
       // Open the headlines on the first section picked.
       if (sections[0]) saveFilters({ ...loadFilters(), category: sections[0] })
       navigate(returnTo ?? '/', { replace: true })
@@ -158,7 +157,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
     .filter(Boolean)
   const topicChoices = [...SUGGESTED_TOPICS, ...prefs.followTopics.filter((topic) => !SUGGESTED_TOPICS.includes(topic))]
   const remainingLanguages = LANGUAGE_OPTIONS.filter((language) => !prefs.languages.includes(language))
-  const saving = save.status === 'saving'
+  const saving = save.status === 'saving' || themeSaving
   const canContinue = step !== 0 || prefs.sections.length > 0
 
   return (
@@ -317,7 +316,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
             </Group>
 
             <Group title="Theme">
-              <ThemePicker value={prefs.theme} onChange={(theme) => { update({ theme }); setThemePreview(theme) }} />
+              <ThemePicker value={theme} disabled={saving} onChange={setThemePreview} />
             </Group>
 
             <Group title="Sources" hint="Turn off publishers you don't want to see.">
@@ -425,7 +424,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
               {prefs.city.trim() && ` · Near you: ${prefs.city.trim()}`}
               {prefs.languages.length > 0 && ` · ${prefs.languages.map((language) => language.split(' ').pop()).join(' & ')}`}
               {` · ${prefs.summaryLength === 'quick' ? 'Quick' : 'Standard'} summaries`}
-              {` · ${{ dark: 'Dark', light: 'Light', system: 'Device' }[prefs.theme]} theme`}
+              {` · ${{ dark: 'Dark', light: 'Light', system: 'Device' }[theme]} theme`}
               {prefs.dailyEmail && ` · email at ${prefs.emailTime} ${prefs.emailTimeZone || '(choose a time zone)'}`}
             </p>
           </>
@@ -436,7 +435,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
 
       <div className="pref-actions">
         {firstVisit ? (
-          <button type="button" className="pref-skip" disabled={saving} onClick={() => finish({ ...DEFAULT_PREFERENCES, theme: initial.theme })}>
+          <button type="button" className="pref-skip" disabled={saving} onClick={() => finish({ ...DEFAULT_PREFERENCES, theme: savedTheme })}>
             Skip for now
           </button>
         ) : (
@@ -454,7 +453,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
             type="button"
             className="button"
             disabled={saving || !canContinue}
-            onClick={() => (step < STEPS.length - 1 ? setStep(step + 1) : finish(prefs))}
+            onClick={() => (step < STEPS.length - 1 ? setStep(step + 1) : finish({ ...prefs, theme }))}
           >
             {saving ? 'Saving...' : step < STEPS.length - 1 ? 'Continue →' : firstVisit ? 'Start reading →' : 'Save preferences'}
           </button>

@@ -41,7 +41,7 @@ export default function ProfilePage() {
               Edit in Settings
             </Link>
             <ProfileInterests profile={profile} />
-            <ProfileTheme userId={user.id} profile={profile} />
+            <ProfileTheme />
             <AccountPrivacy />
           </>
         )
