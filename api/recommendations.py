@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .models import Article, RecommendationReason, RecommendedArticle
-from .news import CATEGORIES, CATEGORIES_BY_ID, COPY_MIN_SIMILARITY, NewsCategory, get_news
-from .summarizer import headline_similarity, normalize
+from .news import CATEGORIES, CATEGORIES_BY_ID, NewsCategory, get_news, same_story, source_key
 
 logger = logging.getLogger(__name__)
 
@@ -93,24 +92,20 @@ def recommend(
         raise NoInterestsError("Choose at least one section, topic, or city to get recommendations.")
     readings = list(_interest_pool.map(lambda interest: _read(interest, hours, limit), interests))
     muted_rules = _muted_rules(muted)
-    hidden = {_source_key(source) for source in hidden_sources if source.strip()}
+    hidden = {source_key(source) for source in hidden_sources if source.strip()}
 
     def wanted(article: Article) -> bool:
-        return _source_key(article.source) not in hidden and not _is_muted(article, muted_rules)
+        return source_key(article.source) not in hidden and not _is_muted(article, muted_rules)
 
     queues: list[tuple[_Interest, bool, Iterator[Article]]] = [
         (interest, reading.backup, (article for article in reading.articles if wanted(article)))
         for interest, reading in zip(interests, readings)
     ]
     chosen: list[RecommendedArticle] = []
-    seen_urls: set[str] = set()
-    seen_titles: set[str] = set()
     used_backup = False
 
     def is_new(article: Article) -> bool:
-        if article.url in seen_urls or normalize(article.title) in seen_titles:
-            return False
-        return all(headline_similarity(article.title, other.title)[2] < COPY_MIN_SIMILARITY for other in chosen)
+        return all(not same_story(article, other) for other in chosen)
 
     while queues and len(chosen) < limit:
         remaining = []
@@ -118,8 +113,6 @@ def recommend(
             story = next((article for article in stories if is_new(article)), None)
             if story is None:
                 continue
-            seen_urls.add(story.url)
-            seen_titles.add(normalize(story.title))
             chosen.append(RecommendedArticle(**story.model_dump(), reason=interest.reason))
             used_backup = used_backup or backup
             remaining.append((interest, backup, stories))
@@ -162,11 +155,14 @@ def _read(interest: _Interest, hours: int, limit: int) -> _Reading:
     """Return an interest's stories, newest first: its section's headlines, or the stories its search finds."""
     try:
         if interest.search is None:
-            result = get_news(interest.category, hours, limit)
+            result = get_news(interest.category, hours, limit * 3, deduplicate=False)
             return _Reading(list(result.articles), backup=result.using_fallback)
         check = _needs_mention_check(interest.search)
-        result = get_news(interest.category, hours, CHECKED_SEARCH_LIMIT if check else limit, search=interest.search)
-        # A search that finds nothing live returns its section's backup headlines, which have nothing to do with it.
+        result = get_news(
+            interest.category, hours, CHECKED_SEARCH_LIMIT if check else limit * 3,
+            search=interest.search, deduplicate=False,
+        )
+        # A search that finds nothing live does not contribute unrelated backup headlines.
         if result.using_fallback:
             return _Reading([])
         articles = [article for article in result.articles if not check or _mentions(article, interest.search)]
@@ -178,11 +174,7 @@ def _read(interest: _Interest, hours: int, limit: int) -> _Reading:
 
 
 def _needs_mention_check(term: str) -> bool:
-    """Whether the shared search ignores this term, and so returns every story for it.
-
-    It only looks for words of three or more Latin letters or digits, so "AI", "UK", and non-Latin text are checked
-    here instead.
-    """
+    """Whether a short or non-Latin term needs a stricter headline-only relevance check."""
     return not any(len(token) > 2 for token in re.findall(r"[a-z0-9]+", term.casefold()))
 
 
@@ -208,9 +200,5 @@ def _is_muted(article: Article, rules: Iterable[tuple[re.Pattern[str], Optional[
     return any(title.search(article.title) or (url is not None and url.search(article.url)) for title, url in rules)
 
 
-def _source_key(source: str) -> str:
-    """Name publishers the same whichever feed names them: "BBC News" and "BBC" give "bbc", "The Times of India" and
-    "Times of India" give "timesofindia"."""
-    key = re.sub(r"^the\s+", "", source.strip().casefold())
-    key = re.sub(r"\s+(?:news|english)$", "", key)
-    return re.sub(r"[\W_]+", "", key)
+
+

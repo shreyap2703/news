@@ -14,6 +14,7 @@ export interface Preferences {
   readingTime: 'morning' | 'lunch' | 'evening' | 'night'
   dailyEmail: boolean
   emailTime: string
+  emailTimeZone: string
   emailDays: 'every-day' | 'weekdays' | 'weekends'
   breakingNews: 'email' | 'browser' | 'none'
   hideOpenedStories: boolean
@@ -31,6 +32,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   readingTime: 'morning',
   dailyEmail: false,
   emailTime: '08:00',
+  emailTimeZone: '',
   emailDays: 'every-day',
   breakingNews: 'none',
   hideOpenedStories: false,
@@ -44,6 +46,8 @@ export const SECTION_ICONS: Record<string, string> = {
   'business-economy': '💼',
   'science-space': '🚀',
   'politics-geopolitics': '🏛️',
+  sports: '⚽',
+  entertainment: '🎬',
 }
 
 // IPL is not offered here: the welcome page lists broad interests only.
@@ -55,6 +59,7 @@ export const MUTE_OPTIONS = ['Celebrity gossip', 'Crime', 'Crypto', 'Elections',
 
 export const SOURCE_OPTIONS = [
   'BBC News',
+  'BBC Sport',
   'The Hindu',
   'Times of India',
   'NDTV',
@@ -62,6 +67,9 @@ export const SOURCE_OPTIONS = [
   'The Guardian',
   'Politico',
   'CNBC',
+  'ESPN',
+  'Variety',
+  'The Hollywood Reporter',
 ]
 
 export const LANGUAGE_OPTIONS = [
@@ -127,10 +135,17 @@ export function parsePreferences(value: Json | null | undefined): Preferences | 
     readingTime: oneOf(value.readingTime, ['morning', 'lunch', 'evening', 'night'], d.readingTime),
     dailyEmail: typeof value.dailyEmail === 'boolean' ? value.dailyEmail : d.dailyEmail,
     emailTime: typeof value.emailTime === 'string' && /^\d\d:\d\d$/.test(value.emailTime) ? value.emailTime : d.emailTime,
+    emailTimeZone: typeof value.emailTimeZone === 'string' ? value.emailTimeZone : d.emailTimeZone,
     emailDays: oneOf(value.emailDays, ['every-day', 'weekdays', 'weekends'], d.emailDays),
     breakingNews: oneOf(value.breakingNews, ['email', 'browser', 'none'], d.breakingNews),
     hideOpenedStories: typeof value.hideOpenedStories === 'boolean' ? value.hideOpenedStories : d.hideOpenedStories,
   }
+}
+
+export function hasInterests(preferences: Preferences): boolean {
+  return preferences.sections.length > 0 ||
+    preferences.followTopics.some((topic) => topic.trim()) ||
+    preferences.city.split(',')[0].trim() !== ''
 }
 
 /** Puts the user's chosen sections first, in the order they picked them. */

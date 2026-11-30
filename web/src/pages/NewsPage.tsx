@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { errorMessage, fetchCategories, fetchNews, type NewsQuery } from '../api.ts'
 import { useAuth } from '../auth.ts'
 import { useBriefingSettingsMenu } from '../briefingMenu.ts'
@@ -7,6 +7,7 @@ import Sidebar from '../components/Sidebar.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
 import StoryCarousel from '../components/StoryCarousel.tsx'
 import { loadFilters, saveFilters, searchFrom } from '../filters.ts'
+import { categoryLabel, useLanguage } from '../language.ts'
 import { orderSections, parsePreferences } from '../preferences.ts'
 import type { Category, NewsResponse } from '../types.ts'
 
@@ -20,6 +21,8 @@ export default function NewsPage() {
   // Read once, so a page reload comes back to the section and filters chosen before it.
   const [savedFilters] = useState(loadFilters)
   const location = useLocation()
+  const { language, t } = useLanguage()
+  const navigate = useNavigate()
   const [categories, setCategories] = useState<Category[]>([])
   const [categoriesError, setCategoriesError] = useState<string | null>(null)
   const [categoriesAttempt, setCategoriesAttempt] = useState(0)
@@ -27,6 +30,8 @@ export default function NewsPage() {
   const [query, setQuery] = useState<NewsQuery>({ ...savedFilters, category: '' })
   const [submittedSearch, setSubmittedSearch] = useState(() => searchFrom(location.state))
   const [searchVersion, setSearchVersion] = useState(0)
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const [settledRefreshVersion, setSettledRefreshVersion] = useState(0)
   const [news, setNews] = useState<LoadedNews | null>(null)
   const [newsError, setNewsError] = useState<string | null>(null)
   const [settledQuery, setSettledQuery] = useState<NewsQuery | null>(null)
@@ -63,6 +68,7 @@ export default function NewsPage() {
       const detail = (event as CustomEvent<string | undefined>).detail ?? ''
       const next = String(detail).trim()
       setSubmittedSearch(next)
+      setQuery((current) => current.refresh ? { ...current, refresh: false } : current)
       setSearchVersion((value) => value + 1)
     }
 
@@ -81,14 +87,16 @@ export default function NewsPage() {
         setNews((previous) => ({ data, version: (previous?.version ?? 0) + 1 }))
         setNewsError(null)
         setSettledQuery(request)
+        setSettledRefreshVersion(refreshVersion)
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setNewsError(errorMessage(error))
         setSettledQuery(request)
+        setSettledRefreshVersion(refreshVersion)
       })
     return () => controller.abort()
-  }, [query, category, submittedSearch, searchVersion])
+  }, [query, category, submittedSearch, searchVersion, refreshVersion])
 
   // Previous results stay visible (dimmed) while a new request is in flight.
   const loading =
@@ -98,13 +106,21 @@ export default function NewsPage() {
       query.hours !== settledQuery.hours ||
       query.limit !== settledQuery.limit ||
       (submittedSearch || '') !== (settledQuery.search || '') ||
-      Boolean(query.refresh) !== Boolean(settledQuery.refresh))
+      Boolean(query.refresh) !== Boolean(settledQuery.refresh) ||
+      refreshVersion !== settledRefreshVersion)
   const showNewsError = !loading && newsError !== null
   const updateQuery = (changes: Partial<Omit<NewsQuery, 'refresh'>>) =>
     setQuery((current) => ({ ...current, ...changes, refresh: false }))
 
   const handleCategoryChange = (category: string) => {
     setSubmittedSearch('')
+    window.dispatchEvent(new Event('news-search-cleared'))
+    if (searchFrom(location.state)) {
+      navigate(
+        { pathname: location.pathname, search: location.search, hash: location.hash },
+        { replace: true, state: { ...location.state, search: undefined } },
+      )
+    }
     updateQuery({ category })
   }
 
@@ -116,13 +132,14 @@ export default function NewsPage() {
       setCategoriesAttempt((attempt) => attempt + 1)
     }
     setQuery((current) => ({ ...current, refresh: true }))
+    setRefreshVersion((value) => value + 1)
   }
 
-  const activeSearch = submittedSearch.trim()
+  const activeSearch = settledQuery?.search?.trim() ?? ''
   // The no-break space keeps the dash on the first line when the title wraps on narrow screens.
   const sectionTitle = activeSearch
-    ? `Latest headlines on ${activeSearch}`
-    : `${news?.data.category.label ?? 'Latest'}\u00a0— latest headlines`
+    ? `${t('latestOn')} ${activeSearch}`
+    : `${news ? categoryLabel(language, news.data.category.id, news.data.category.label) : ''}\u00a0— ${t('latest')}`
 
   return (
     <div className="dashboard">
@@ -149,17 +166,23 @@ export default function NewsPage() {
         </header>
         <p className="caption">A global news and AI intelligence dashboard · headlines refreshed every 10 minutes</p>
 
-        {categoriesError && <Alert kind="error">Could not load news sections: {categoriesError}</Alert>}
-        {loading && <Spinner label="Gathering recent headlines..." />}
-        {showNewsError && <Alert kind="error">Could not retrieve headlines right now: {newsError}</Alert>}
+        {categoriesError && <Alert kind="error">{t('categoryError')} {categoriesError}</Alert>}
+        {loading && <Spinner label={t('gathering')} />}
+        {showNewsError && <Alert kind="error">{t('newsError')} {newsError}</Alert>}
 
         {news && !showNewsError && (
           <section className={loading ? 'results is-loading' : 'results'} aria-busy={loading}>
-            {news.data.usingFallback && (
-              <p className="caption">Using backup headlines while the public news feed recovers.</p>
+            {news.data.usingFallback && !activeSearch && news.data.articles.length > 0 && (
+              <p className="caption">{t('backup')}</p>
             )}
             {news.data.articles.length === 0 ? (
-              <Alert kind="warning">No headlines were returned for this filter. Try a longer time window.</Alert>
+              <Alert kind="warning">
+                {activeSearch
+                  ? t('noSearch')
+                  : news.data.usingFallback
+                    ? t('noSection')
+                    : t('noHeadlines')}
+              </Alert>
             ) : (
               <>
                 <h2 className="section-title">{sectionTitle}</h2>

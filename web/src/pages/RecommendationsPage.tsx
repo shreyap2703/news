@@ -7,7 +7,7 @@ import Sidebar from '../components/Sidebar.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
 import StoryCarousel from '../components/StoryCarousel.tsx'
 import { loadFilters, saveFilters } from '../filters.ts'
-import { SECTION_ICONS, parsePreferences, type Preferences } from '../preferences.ts'
+import { SECTION_ICONS, hasInterests, parsePreferences, type Preferences } from '../preferences.ts'
 import type { Category, RecommendationReason, RecommendationsResponse } from '../types.ts'
 
 // The log in, sign-up, and preferences pages send the reader back here afterwards.
@@ -18,10 +18,6 @@ const CITY_ICON = '📍'
 /** The city or state the reader gave, without the state after a comma ("Hyderabad, Telangana" -> "Hyderabad"). */
 function place(city: string): string {
   return city.split(',')[0].trim()
-}
-
-function hasInterests(preferences: Preferences): boolean {
-  return preferences.sections.length > 0 || preferences.followTopics.some((topic) => topic.trim()) || place(preferences.city) !== ''
 }
 
 function reasonIcon(reason: RecommendationReason): string {

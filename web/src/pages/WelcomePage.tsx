@@ -37,6 +37,16 @@ function returnPath(state: unknown): string | null {
   return null
 }
 
+function validTimeZone(value: string): boolean {
+  if (!value.trim()) return false
+  try {
+    Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function Chip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" className="pref-chip" aria-pressed={pressed} onClick={onClick}>
@@ -79,7 +89,9 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
   const navigate = useNavigate()
   const location = useLocation()
   const returnTo = returnPath(location.state)
-  const [step, setStep] = useState(0)
+  const [step, setStep] = useState(() =>
+    !firstVisit && location.state?.step === 'updates' ? 2 : 0,
+  )
   const [prefs, setPrefs] = useState(initial)
   const [topicDraft, setTopicDraft] = useState('')
   const [categories, setCategories] = useState<Category[]>([])
@@ -104,6 +116,14 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
   const update = (changes: Partial<Preferences>) => setPrefs((current) => ({ ...current, ...changes }))
 
   async function finish(chosen: Preferences) {
+    if (categories.length === 0) {
+      setSave({ status: 'error', message: categoriesError ? `Could not load news sections: ${categoriesError}` : 'News sections are still loading. Try again shortly.' })
+      return
+    }
+    if (chosen.dailyEmail && !validTimeZone(chosen.emailTimeZone)) {
+      setSave({ status: 'error', message: 'Enter a valid time zone for your briefing email, such as Asia/Kolkata.' })
+      return
+    }
     setSave({ status: 'saving' })
     try {
       const sections = chosen.sections.filter((id) => categories.some((category) => category.id === id))
@@ -323,7 +343,8 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
           <>
             <h2>Want us to keep you posted?</h2>
             <p className="pref-hint">All optional, and off unless you turn them on.</p>
-            <Group title="When do you usually read?" hint="Your briefing email is sent just before then.">
+            <Alert kind="warning">Email delivery requires a configured email service and scheduler. Your choices are saved.</Alert>
+            <Group title="When do you usually read?" hint="Choose when you usually read.">
               <div className="pref-chips">
                 {(
                   [
@@ -345,9 +366,13 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
                 <strong>Daily briefing email</strong>
                 <span>Your top stories, before you usually read.</span>
               </div>
-              <Switch checked={prefs.dailyEmail} onChange={(dailyEmail) => update({ dailyEmail })} label="Daily briefing email" />
+              <Switch checked={prefs.dailyEmail} onChange={(dailyEmail) => update({
+                dailyEmail,
+                emailTimeZone: prefs.emailTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+              })} label="Daily briefing email" />
             </div>
             {prefs.dailyEmail && (
+              <>
               <div className="pref-row">
                 <label className="field">
                   <span className="field-label">Send it at</span>
@@ -362,6 +387,12 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
                   </select>
                 </label>
               </div>
+              <label className="field pref-field">
+                <span className="field-label">Time zone</span>
+                <input type="text" value={prefs.emailTimeZone} onChange={(event) => update({ emailTimeZone: event.target.value })} placeholder="Asia/Kolkata" />
+                <span className="field-help">Your device’s time zone is suggested; change it if needed.</span>
+              </label>
+              </>
             )}
 
             <Group title="How should breaking news reach you?" hint="Only for major stories in the sections you picked.">
@@ -398,7 +429,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
               {prefs.languages.length > 0 && ` · ${prefs.languages.map((language) => language.split(' ').pop()).join(' & ')}`}
               {` · ${prefs.summaryLength === 'quick' ? 'Quick' : 'Standard'} summaries`}
               {` · ${{ dark: 'Dark', light: 'Light', system: 'Device' }[prefs.theme]} theme`}
-              {prefs.dailyEmail && ` · email at ${prefs.emailTime}`}
+              {prefs.dailyEmail && ` · email at ${prefs.emailTime} ${prefs.emailTimeZone || '(choose a time zone)'}`}
             </p>
           </>
         )}

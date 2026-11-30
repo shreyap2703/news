@@ -1,11 +1,13 @@
 import { hyphenateSync } from 'hyphen/en'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { fetchStorySummary } from '../api.ts'
+import { errorMessage, fetchStorySummary, translateStory } from '../api.ts'
+import { useLanguage } from '../language.ts'
 import type { Article } from '../types.ts'
 import { AskAiButton, AskAiPanel } from './AskAi.tsx'
+import SaveStoryButton from './SaveStoryButton.tsx'
+import ShareStory from './ShareStory.tsx'
 import { Spinner } from './Status.tsx'
 
-const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 // Space kept between the headline and a picture centred on the whole card.
 const IMAGE_HEADLINE_GAP = 16
 
@@ -67,18 +69,21 @@ function lookUpSummary(url: string): Promise<Article | null> {
   return lookup
 }
 
-function formatPublished(value: string): string {
+function formatPublished(value: string, language: string): string {
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(language === 'en' ? undefined : language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
 interface StoryCarouselProps<T extends Article> {
   articles: T[]
+  /** Display a shared snapshot without looking it up in the current server's news cache. */
+  snapshot?: boolean
   /** Something to show beside the publisher's name, such as why a story is recommended. */
   renderTag?: (article: T) => ReactNode
 }
 
-export default function StoryCarousel<T extends Article>({ articles, renderTag }: StoryCarouselProps<T>) {
+export default function StoryCarousel<T extends Article>({ articles, renderTag, snapshot = false }: StoryCarouselProps<T>) {
+  const { language, t } = useLanguage()
   const [index, setIndex] = useState(0)
   // Story URL -> the story with its combined summary, or null when none could be built.
   const [summaries, setSummaries] = useState<Partial<Record<string, Article | null>>>({})
@@ -89,6 +94,13 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag }
   const chatPanelId = useId()
   const askButtonRef = useRef<HTMLButtonElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
+  const [translation, setTranslation] = useState<{
+    key: string
+    title?: string
+    context?: string
+    error?: string
+  } | null>(null)
+  const [translationAttempt, setTranslationAttempt] = useState(0)
   const pictureTop = usePictureOffset(card)
   const total = articles.length
   useEffect(() => {
@@ -98,27 +110,47 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag }
   const current = index < total ? index : 0
   const article = articles[current]
   const nextArticle = total > 1 ? articles[(current + 1) % total] : undefined
+  const summary = article ? summaries[article.url] : undefined
+  const shown = summary ?? article
+  const summarizing = !snapshot && Boolean(article?.url) && summary === undefined
+  const translationKey = `${language}:${article?.url ?? ''}`
+
+  useEffect(() => {
+    if (language === 'en' || !article?.url || summarizing) return
+    const controller = new AbortController()
+    translateStory(article.url, language, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setTranslation({ key: translationKey, ...result })
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) setTranslation({ key: translationKey, error: errorMessage(error) })
+      },
+    )
+    return () => controller.abort()
+  }, [language, article?.url, summarizing, translationKey, translationAttempt])
 
   // Summarize the open story, and the next one so that it is ready when the reader moves on.
   useEffect(() => {
+    if (snapshot) return
     for (const story of [article, nextArticle]) {
       if (!story?.url) continue
       lookUpSummary(story.url).then((summary) => {
         setSummaries((previous) => (previous[story.url] === summary ? previous : { ...previous, [story.url]: summary }))
       })
     }
-  }, [article, nextArticle])
+  }, [article, nextArticle, snapshot])
 
-  if (!article) return null
+  if (!article || !shown) return null
 
   const step = (offset: number) => {
     setChatUrl(null)
     setIndex((previous) => ((previous < total ? previous : 0) + offset + total) % total)
   }
   const chatOpen = chatUrl === article.url
-  const summary = summaries[article.url]
-  const shown = summary ?? article
-  const summarizing = article.url !== '' && summary === undefined
+  const activeTranslation = language !== 'en' && translation?.key === translationKey ? translation : null
+  const translating = language !== 'en' && !summarizing && activeTranslation === null
+  const title = activeTranslation?.title ?? article.title
+  const context = activeTranslation?.context ?? shown.context
   const imageUrl = shown.imageUrl && !brokenImages.has(shown.imageUrl) ? shown.imageUrl : ''
   // While the summary loads, a placeholder holds the picture's place so the layout does not jump when it arrives.
   const hasMedia = imageUrl !== '' || summarizing
@@ -128,17 +160,17 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag }
 
   return (
     <div className="carousel">
-      <div className="carousel-nav">
+      {!snapshot && <div className="carousel-nav">
         <button type="button" className="button button-ghost carousel-nav-button" onClick={() => step(-1)}>
-          ← Previous
+          {t('previous')}
         </button>
         <p className="carousel-count" aria-live="polite">
-          Story {current + 1} of {total}
+          {t('story')} {current + 1} {t('of')} {total}
         </p>
         <button type="button" className="button carousel-nav-button" onClick={() => step(1)}>
-          Next →
+          {t('next')}
         </button>
-      </div>
+      </div>}
 
       {/* Keyed by story so each one gets a fresh card and its entrance animation. */}
       <article
@@ -151,30 +183,40 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag }
           <span className="news-source">{article.source}</span>
           {renderTag?.(article)}
           {article.language && <span className="news-lang">{article.language}</span>}
-          {article.published && <time dateTime={article.published}>{formatPublished(article.published)}</time>}
+          {article.published && <time dateTime={article.published}>{formatPublished(article.published, language)}</time>}
         </p>
-        <h3 className="story-title">{article.title}</h3>
+        <h3 className="story-title" lang={activeTranslation?.title ? language : article.language}>{title}</h3>
         {imageUrl ? (
           <img
             className="story-image"
             src={imageUrl}
-            alt={article.title}
+            alt={title}
             loading="lazy"
+            referrerPolicy={snapshot ? 'no-referrer' : undefined}
             onError={() => setBrokenImages((previous) => new Set(previous).add(imageUrl))}
           />
         ) : (
           summarizing && <div className="story-image story-image-placeholder" aria-hidden="true" />
         )}
         {summarizing ? (
-          <Spinner label="Reading this story's coverage from several outlets…" />
+          <Spinner label={t('readingCoverage')} />
+        ) : translating ? (
+          <Spinner label={t('translating')} />
         ) : (
           // Soft hyphens let long words break across lines, so the justified summary has no wide gaps.
-          shown.context && <p className="story-context">{hyphenateSync(shown.context)}</p>
+          context && <p className="story-context" lang={activeTranslation?.context ? language : article.language}>{language === 'en' ? hyphenateSync(context) : context}</p>
         )}
+        {activeTranslation?.error && (
+          <p role="alert" className="field-help">
+            {t('translationFailed')} {activeTranslation.error}{' '}
+            <button type="button" className="text-link" onClick={() => { setTranslation(null); setTranslationAttempt((value) => value + 1) }}>{t('retry')}</button>
+          </p>
+        )}
+        {activeTranslation?.title && <p className="field-help">{t('aiTranslated')}</p>}
         {article.url && (
           <div className="story-actions">
             <a className="story-link" href={article.url} target="_blank" rel="noopener noreferrer">
-              Open the original article <span aria-hidden="true">↗</span>
+              {t('openOriginal')} <span aria-hidden="true">↗</span>
             </a>
             <AskAiButton
               ref={askButtonRef}
@@ -182,6 +224,8 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag }
               panelId={chatPanelId}
               onToggle={() => setChatUrl(chatOpen ? null : article.url)}
             />
+            <SaveStoryButton article={article} />
+            <ShareStory article={shown} loading={summarizing} />
           </div>
         )}
         {chatOpen && (

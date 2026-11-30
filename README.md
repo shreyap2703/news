@@ -1,6 +1,6 @@
 # The Daily Pulse — Global & AI News Dashboard
 
-A small local web app for recent world, India, AI, business, science, and geopolitics headlines.
+A small local web app for recent world, India, AI, business, science, geopolitics, sports, and entertainment headlines.
 It has a **React + TypeScript** frontend (Vite) and a small **FastAPI** backend, plus optional user accounts
 (log in, sign up, a profile page, a settings page, and a personalized **For you** page) powered by **Supabase**. It
 was converted from the original single-file Streamlit app.
@@ -124,6 +124,15 @@ not set up yet. To turn accounts on:
    Then run
    [`supabase/migrations/20261119170000_add_profile_preferences.sql`](supabase/migrations/20261119170000_add_profile_preferences.sql)
    the same way: it adds the `preferences` column that the welcome page saves to.
+   Finally, run [`supabase/migrations/20261127100000_create_saved_stories.sql`](supabase/migrations/20261127100000_create_saved_stories.sql)
+   to enable private, account-backed bookmarks. Existing projects also need this migration for saved stories to work.
+   Signed-in readers can choose **Read later** on a story and find it under **Watch Later** in the account menu.
+   To enable account deletion, also run
+   [`supabase/migrations/20261127110000_delete_own_account.sql`](supabase/migrations/20261127110000_delete_own_account.sql).
+   The signed-in reader can then permanently delete their own account from their profile; the profile and saved
+   stories are deleted with it.
+   SQL Editor runs do not automatically record migrations in the CLI migration history. Before using
+   `supabase db push` on a project configured manually, reconcile its migration history to avoid rerunning them.
 3. In **Authentication → URL Configuration**, set **Site URL** to `http://localhost:5173`, and add
    `http://localhost:5173/**` and `http://localhost:8000/**` to **Redirect URLs**. Confirmation emails link back to
    the app through these addresses.
@@ -139,10 +148,48 @@ not set up yet. To turn accounts on:
    the data. Never put the secret or `service_role` key in the frontend.
 5. Restart `npm run dev`. Vite reads `.env.local` only when it starts.
 
-By default, Supabase asks new users to confirm their email address before they can log in, so sign-up ends with a
-"check your email" message. Supabase's built-in email service is rate-limited and meant for testing. For local
-development you can turn off **Confirm email** under **Authentication → Sign In / Providers → Email**; for real use,
-set up custom SMTP.
+To require email verification, enable **Confirm email** under **Authentication → Sign In / Providers → Email** in
+Supabase. The server-side setting is what enforces verification; the app cannot enforce it by itself. After sign-up,
+readers see a check-your-email screen and can request another confirmation link. The link opens `/welcome` after
+confirmation. Supabase's built-in email service is rate-limited and meant for testing; for real use, configure custom
+SMTP and add the public site's URL to Supabase's allowed redirect URLs.
+
+The account menu's **Your Briefing** page shows saved email preferences and a live preview of up to five personalized
+headlines from the past 24 hours. Email delivery requires the server and scheduler setup below.
+
+## Set up daily briefing emails
+
+The existing preferences save opt-in, time, days, and an IANA time zone. Readers who enabled email before time zones
+were added must edit their preferences and save a time zone before they can receive a briefing. Confirmed email
+addresses only are eligible. The email contains up to five personalized headlines, publisher links, and an unsubscribe
+link; opening that link asks for confirmation before changing preferences.
+
+1. Run [`supabase/migrations/20261127120000_briefing_delivery.sql`](supabase/migrations/20261127120000_briefing_delivery.sql)
+   in the Supabase SQL Editor. Its delivery table and recipient functions are restricted to the service role.
+2. Set up Resend and verify your sending domain. Deploy the API at a public HTTPS origin before sending email.
+3. Configure these environment variables **on the server only**, never in `web/.env.local` or frontend code:
+   - `SUPABASE_URL`: the project's HTTPS origin.
+   - `SUPABASE_SERVICE_ROLE_KEY`: its service-role key.
+   - `RESEND_API_KEY`: the Resend API key.
+   - `BRIEFING_FROM`: a verified sender, for example `Daily Pulse <news@example.com>`.
+   - `PUBLIC_APP_URL`: the public HTTPS origin, without a path.
+   - `BRIEFING_UNSUBSCRIBE_SECRET`: a randomly generated secret of at least 32 bytes. Keep it stable or old
+     unsubscribe links stop working. The running API also needs the Supabase variables and this secret.
+4. Configure your hosting provider to run `python -m api.email_delivery` every 5 minutes with these variables.
+   Installing `requirements.txt` supplies time-zone data. No email will be sent until the migration, credentials,
+   public deployment, and scheduler are all in place.
+
+Each run selects eligible readers within 15 minutes after their scheduled local time. If the scheduler is down for
+that entire window, or a time does not exist due to a daylight-saving transition, that day's email is skipped.
+A database claim and Resend idempotency key prevent duplicate sends; a timeout or crash after a claim is not retried
+automatically because delivery may already have occurred. Monitor the job's non-zero exit status and the restricted
+`briefing_deliveries` table (`claimed`, `sent`, or `uncertain`); `sent` means Resend accepted the request, not that
+the message reached an inbox. Review uncertain claims rather than blindly resending. Test with a separate opted-in
+account and verified recipient before enabling the scheduler for users.
+
+The share icon copies a story link directly to the clipboard. Shared links open a Daily Pulse story page and include
+the available summary and image; recipients need a public deployment, since a localhost link only works on the sender's
+computer. The story details in these self-contained links are supplied by the sharer, not verified by the receiving page.
 
 ## Set up Ask AI (NVIDIA)
 
@@ -169,7 +216,13 @@ Optional settings, also read from the environment:
 | Variable          | Default                                 | Purpose |
 | ----------------- | --------------------------------------- | ------- |
 | `NVIDIA_MODEL`    | `nvidia/nemotron-3.5-lightning-30b-a3b` | Another chat model from the catalog, for example `nvidia/nemotron-3-ultra-550b-a55b` (larger and slower). |
+| `NVIDIA_TRANSLATION_MODEL` | `minimaxai/minimax-m3.1-flash` | Model used for headline and summary translation. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1`   | A self-hosted NVIDIA NIM, or another OpenAI-compatible server. |
+
+The language selector supports English, Hindi, and Telugu on the main news screen. For Hindi and Telugu, the server
+sends the displayed headline and summary to NVIDIA for translation. This needs the same API key, can take time, and
+may be inaccurate. The original publisher's article remains in its original language. A translation error is shown
+with a retry button; a story that is no longer in the server's news cache needs a headlines refresh.
 
 How it answers:
 
@@ -218,9 +271,11 @@ Interactive documentation is available at http://localhost:8000/docs while the A
 | Method | Path              | Description |
 | ------ | ----------------- | ----------- |
 | GET    | `/api/categories` | News sections, for example `[{"id": "world", "label": "Top World News"}, ...]`. |
-| GET    | `/api/news`       | Headlines for a section. Query: `category` (required), `hours` (1–168, default 24), `limit` (1–50, default 30), `q` (optional search term that replaces the section's default topic), `refresh` (`true` clears the cache). Returns `{category, hours, articles, usingFallback}`. |
+| GET    | `/api/news`       | Headlines for a section. Query: `category` (required), `hours` (1–720, default 24), `limit` (1–50, default 30), `q` (optional search term that replaces the section's default topic), `refresh` (`true` clears the cache). Returns `{category, hours, articles, usingFallback}`. |
+| GET    | `/api/trending` | Stories combined across sections. Query: `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Each article includes its section as `category`. |
 | GET    | `/api/news/summary` | One story with a two- or three-sentence summary built from several outlets' coverage (see [Story summaries and images](#story-summaries-and-images)). Query: `url` (an article `url` from a recent `/api/news` or `/api/recommendations` response; other URLs get a 404). Returns the article, with the summary in `context`. |
-| GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; only the part before a comma is searched), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–168, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
+| POST   | `/api/news/translate` | Translate a recently listed story's headline and summary. Body `{"url", "language"}`, where language is `hi` or `te`. Requires `NVIDIA_API_KEY`; unlisted stories return 404. |
+| GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; only the part before a comma is searched), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
 | POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, and `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
 | POST   | `/api/briefing`   | Body `{"category", "hours", "limit", "apiKey"}`. Summarizes up to 20 current headlines with `gpt-4.1-mini` using the caller's own key and returns `{"briefing": "<markdown>"}`. |
 
@@ -228,6 +283,10 @@ Accounts do not use this API; the browser calls Supabase directly.
 
 ## What it does
 
+- **Trending** combines stories from the available section feeds. It groups likely duplicate reports and ranks them
+  using recency and the number of distinct publisher names reporting the story. This is an estimate based on available
+  feeds, not a measure of views, social media activity, popularity, or importance. Live stories take precedence over
+  bundled backup headlines; when no live stories are available, the page identifies any backups.
 - Retrieves the latest English headlines from publishers' own RSS feeds, four per section (for example BBC News,
   Al Jazeera, The Guardian, and NPR for world news; The Hindu, Times of India, NDTV, and Indian Express for India;
   cricket feeds filtered to IPL stories for IPL). The feeds are listed in `CATEGORIES` in `api/news.py`. When none of
@@ -237,18 +296,29 @@ Accounts do not use this API; the browser calls Supabase directly.
 - Answers your questions about a story with **Ask AI**, an NVIDIA model that reads the article: the button sits beside
   **Open the original article**, and the conversation opens below the story (see
   [Set up Ask AI](#set-up-ask-ai-nvidia)).
-- Offers sections for world news, India, IPL cricket, AI/technology, business/economy, science/space, and
-  politics/geopolitics.
-- Searches any topic with the box above the headlines (across every section's feeds); choosing another section
-  clears the search. Searching from another page, such as **For you**, shows the results on the headlines page.
-- Filters by the last 6 hours, 24 hours, or 3 days, and shows 10–50 headlines one story at a time (Previous/Next).
+- Offers sections for world news, India, IPL cricket, AI/technology, business/economy, science/space,
+  politics/geopolitics, sports, and entertainment.
+- Searches topics with the box above the headlines, combining matching publisher feeds with Google News RSS
+  (or NewsAPI when configured). If those searches return nothing, Bing News RSS is also tried. Choosing another
+  section clears the search. Searching from another page, such as
+  **For you**, shows the results on the headlines page. Results are limited by the selected time window and headline
+  count; unavailable sources or a lack of matches can leave a search empty. Click **Home** or the app title to clear
+  the search and return to the selected section.
+- Filters by the last 6 hours, 24 hours, 3 days, 7 days, or 30 days, and shows 10–50 headlines one story at a time
+  (Previous/Next). Older results depend on the stories available from each feed.
+- Removes exact duplicates and highly similar reports within each feed, using headlines and available descriptions.
+  Detection is conservative: differently worded duplicates may remain, and the same story can appear in different
+  sections.
 - Keeps your section, time window, and number of headlines when you reload the page, for as long as the tab is open.
 - On phones, keeps the briefing settings (section, time window, number of headlines, and **Refresh headlines**) in a
   menu: tap ☰ beside the search to slide it open, and tap outside it, ×, or **Refresh headlines** (or press Esc) to
   close it. The **For you** page keeps its settings in the same menu. Tablets and wider screens show the settings as
   before.
-- Caches results for 10 minutes; use **Refresh headlines** to fetch again.
-- Shows bundled backup headlines if the live feed is unreachable, and retries the feed after a minute.
+- Caches results for 10 minutes; **Refresh headlines** clears cached headlines and publisher feeds across sections
+  before fetching again. Publishers may still return the same stories if they have not published updates.
+- Shows bundled backup headlines for sections if the live feed is unreachable, and retries after a minute. Sports
+  and Entertainment have no bundled backup headlines, so they show a message when live stories are unavailable.
+  Searches also show an empty-results message rather than unrelated backup headlines.
 - Has a navigation bar on every page with **Home** and **For you** links and **Log in** and **Sign up** buttons.
   Accounts are optional: the headlines page is the default page and never requires one. After logging in, the bar
   shows a round badge with the first two letters of your name instead of the buttons. Hovering over it (or clicking
@@ -277,8 +347,8 @@ The backend (`api/recommendations.py`) reads each interest, then merges the resu
 
 - **Sections** give their latest headlines, the same ones the headlines page shows.
 - **Topics to follow** and your **city** are searched across every section's feeds, like the search box. Only the
-  part of the city before a comma is searched ("Hyderabad, Telangana" becomes "Hyderabad"). Short topics that the
-  search cannot narrow down, such as "AI" or "UK", bring only stories that name them in the headline.
+  part of the city before a comma is searched ("Hyderabad, Telangana" becomes "Hyderabad"). Short topics, such as
+  "AI" or "UK", bring only stories that name them in the headline.
 - Stories are merged in rounds so that no single interest fills the feed: each round takes the next new story from
   every interest, followed topics first (as the welcome page promises), then sections in the order you picked them,
   then your city. A story appears once, even when several interests or several outlets' copies of it bring it in.
@@ -308,7 +378,7 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
   title.
 - Publication times are shown in your local time zone.
 - The info banner, which named GDELT instead of Google News RSS as the source, was removed. The unused GDELT queries
-  and title-translation code were dropped because the feed is already English-only.
+  and old title-translation code were dropped; the current translation feature uses the NVIDIA service.
 
 ## Notes
 
@@ -417,5 +487,5 @@ export NEWSAPI_KEY="your_key_here"
 uvicorn api.main:app --reload --reload-dir api --port 8000
 ```
 
-Publishers' feeds are still read first; NewsAPI (or, without a key, Google News RSS) is used only when they return
-nothing.
+For sections, NewsAPI is used when publisher feeds return nothing. For searches, its results are combined with
+matching publisher feeds; Google News RSS is used if NewsAPI returns no results.

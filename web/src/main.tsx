@@ -5,15 +5,18 @@ import './index.css'
 import App from './App.tsx'
 import AuthProvider from './components/AuthProvider.tsx'
 import BriefingMenuProvider from './components/BriefingMenuProvider.tsx'
+import LanguageProvider from './components/LanguageProvider.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
-      <AuthProvider>
-        <BriefingMenuProvider>
-          <App />
-        </BriefingMenuProvider>
-      </AuthProvider>
+      <LanguageProvider>
+        <AuthProvider>
+          <BriefingMenuProvider>
+            <App />
+          </BriefingMenuProvider>
+        </AuthProvider>
+      </LanguageProvider>
     </BrowserRouter>
   </StrictMode>,
 )

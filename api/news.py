@@ -3,6 +3,7 @@ several outlets' coverage when a story is opened, and the article text that Ask 
 
 import json
 import logging
+import math
 import os
 import re
 import ssl
@@ -18,7 +19,7 @@ from html.parser import HTMLParser
 from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 from typing import Any, Generic, Optional, TypeVar
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -26,12 +27,13 @@ from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NewConnection
 from urllib3.util import Retry
 from urllib3.util.ssl_ import create_urllib3_context
 
-from .models import Article
-from .summarizer import clean_text, headline_keywords, headline_similarity, normalize, pick_summary, summarize_coverage
+from .models import Article, Category, TrendingArticle
+from .summarizer import clean_text, headline_keywords, headline_similarity, headline_terms, normalize, pick_summary, summarize_coverage
 
 logger = logging.getLogger(__name__)
 
 GOOGLE_NEWS_RSS_URL = "https://news.google.com/rss/search"
+BING_NEWS_RSS_URL = "https://www.bing.com/news/search"
 # Google News' own endpoint for turning an article link into the publisher URL it redirects to.
 GOOGLE_NEWS_DECODE_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 REQUEST_TIMEOUT_SECONDS = 20
@@ -187,6 +189,28 @@ CATEGORIES = (
             ("Al Jazeera", "https://www.aljazeera.com/xml/rss/all.xml"),
         ),
     ),
+    NewsCategory(
+        "sports",
+        "Sports",
+        "sports news",
+        (
+            ("BBC Sport", "https://feeds.bbci.co.uk/sport/rss.xml"),
+            ("The Guardian", "https://www.theguardian.com/sport/rss"),
+            ("ESPN", "https://www.espn.com/espn/rss/news"),
+            ("Times of India", "https://timesofindia.indiatimes.com/rssfeeds/4719148.cms"),
+        ),
+    ),
+    NewsCategory(
+        "entertainment",
+        "Entertainment",
+        "entertainment news",
+        (
+            ("BBC News", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"),
+            ("Variety", "https://variety.com/feed/"),
+            ("The Hollywood Reporter", "https://www.hollywoodreporter.com/feed/"),
+            ("Times of India", "https://timesofindia.indiatimes.com/rssfeeds/1081479906.cms"),
+        ),
+    ),
 )
 CATEGORIES_BY_ID = {category.id: category for category in CATEGORIES}
 
@@ -194,6 +218,12 @@ CATEGORIES_BY_ID = {category.id: category for category in CATEGORIES}
 @dataclass(frozen=True)
 class NewsResult:
     articles: tuple[Article, ...]
+    using_fallback: bool
+
+
+@dataclass(frozen=True)
+class TrendingResult:
+    articles: tuple[TrendingArticle, ...]
     using_fallback: bool
 
 
@@ -372,8 +402,9 @@ def _session() -> requests.Session:
     return session
 
 
-_cache: dict[tuple[str, int], tuple[float, NewsResult]] = {}
+_cache: dict[tuple[str, int, str], tuple[float, NewsResult]] = {}
 _cache_lock = threading.Lock()
+_cache_generation = 0
 
 # Page lookups run in their own pool: a story summary waits for several of them, so sharing one pool could deadlock.
 _page_lookups: _LookupCache[ArticleDetails] = _LookupCache(
@@ -391,18 +422,26 @@ _feed_pool = ThreadPoolExecutor(max_workers=FEED_WORKERS, thread_name_prefix="pu
 # Feed URL -> (expiry time, articles)
 _feed_cache: dict[str, tuple[float, list[Article]]] = {}
 _feed_cache_lock = threading.Lock()
+_feed_cache_generation = 0
 # Article URL -> (article, whether it came from the live feed) for articles that get_news has listed. Summaries are
 # only built for these, so the summary endpoint cannot be used to make the server fetch arbitrary pages.
 _listed_articles: dict[str, tuple[Article, bool]] = {}
 _listed_articles_lock = threading.Lock()
+_trending_pool = ThreadPoolExecutor(max_workers=len(CATEGORIES), thread_name_prefix="trending")
+_trending_inflight: dict[tuple[int, int, int], Future[TrendingResult]] = {}
+_trending_inflight_lock = threading.Lock()
 
 
-def get_news(category: NewsCategory, hours: int, limit: int, refresh: bool = False, search: Optional[str] = None) -> NewsResult:
+def get_news(
+    category: NewsCategory, hours: int, limit: int, refresh: bool = False, search: Optional[str] = None,
+    deduplicate: bool = True,
+) -> NewsResult:
     """Return up to ``limit`` headlines, served from cache for up to 10 minutes unless ``refresh`` is set."""
+    if refresh:
+        clear_cache()
     key = (category.id, hours, (search or '').strip().lower())
     with _cache_lock:
-        if refresh:
-            _cache.clear()
+        generation = _cache_generation
         cached = _cache.get(key)
 
     if cached is not None and cached[0] > time.monotonic():
@@ -412,20 +451,125 @@ def get_news(category: NewsCategory, hours: int, limit: int, refresh: bool = Fal
         if live_articles:
             result, ttl = NewsResult(tuple(live_articles), using_fallback=False), CACHE_TTL_SECONDS
         else:
-            result = NewsResult(FALLBACK_HEADLINES.get(category.id, ()), using_fallback=True)
+            fallback = () if search and search.strip() else FALLBACK_HEADLINES.get(category.id, ())
+            result = NewsResult(fallback, using_fallback=True)
             ttl = FALLBACK_CACHE_TTL_SECONDS
         with _cache_lock:
-            _cache[key] = (time.monotonic() + ttl, result)
+            if generation == _cache_generation:
+                _cache[key] = (time.monotonic() + ttl, result)
 
-    articles = result.articles[:limit]
+    articles = tuple(_deduplicate_stories(result.articles, limit) if deduplicate else result.articles[:limit])
     _remember_listed(articles, live=not result.using_fallback)
     return NewsResult(articles, result.using_fallback)
 
 
-def clear_cache() -> None:
-    """Forget the cached headlines, so that the next requests fetch them again."""
+def get_trending(hours: int, limit: int, refresh: bool = False) -> TrendingResult:
+    """Combine recent category feeds, ranking stories by freshness and independent publisher coverage."""
+    if refresh:
+        clear_cache()
     with _cache_lock:
+        generation = _cache_generation
+    key = (hours, limit, generation)
+    with _trending_inflight_lock:
+        future = _trending_inflight.get(key)
+        owner = future is None
+        if future is None:
+            future = Future()
+            _trending_inflight[key] = future
+    if not owner:
+        return future.result()
+    try:
+        result = _load_trending(hours, limit)
+        future.set_result(result)
+        return result
+    except BaseException as exc:
+        future.set_exception(exc)
+        raise
+    finally:
+        with _trending_inflight_lock:
+            _trending_inflight.pop(key, None)
+
+
+def _load_trending(hours: int, limit: int) -> TrendingResult:
+    candidate_limit = max(50, min(limit * 3, 150))
+    results = list(_trending_pool.map(
+        lambda category: get_news(category, hours, candidate_limit, deduplicate=False), CATEGORIES
+    ))
+    has_live = any(result.articles and not result.using_fallback for result in results)
+    candidates = [
+        TrendingArticle(**article.model_dump(), category=Category(id=category.id, label=category.label))
+        for category, result in zip(CATEGORIES, results)
+        if not has_live or not result.using_fallback
+        for article in result.articles
+    ]
+    ranked = _rank_trending(candidates, limit)
+    _remember_listed(ranked, live=has_live)
+    return TrendingResult(tuple(ranked), using_fallback=not has_live)
+
+
+def source_key(source: str) -> str:
+    key = re.sub(r"^the\s+", "", source.strip().casefold())
+    key = re.sub(r"\s+(?:news|english)$", "", key)
+    return re.sub(r"[\W_]+", "", key)
+
+
+def _published_seconds(article: Article) -> float:
+    published = _parse_iso8601(article.published)
+    if published is None:
+        return float("-inf")
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+    return (published.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
+
+
+def _rank_trending(articles: Iterable[TrendingArticle], limit: int) -> list[TrendingArticle]:
+    groups: list[tuple[TrendingArticle, set[str], set[str]]] = []
+    title_index: dict[str, set[int]] = {}
+    url_index: dict[str, set[int]] = {}
+    term_index: dict[str, set[int]] = {}
+    for article in sorted(articles, key=_published_seconds, reverse=True):
+        title = normalize(article.title)
+        terms = headline_terms(article.title)
+        possible = set(title_index.get(title, ()))
+        if article.url:
+            possible.update(url_index.get(article.url, ()))
+        for term in terms:
+            possible.update(term_index.get(term, ()))
+        index = next((i for i in sorted(possible) if same_story(article, groups[i][0])), None)
+        if index is None:
+            index = len(groups)
+            groups.append((article, set(), set()))
+        publisher = source_key(article.source)
+        if publisher and (not article.url or article.url not in groups[index][2]):
+            groups[index][1].add(publisher)
+        if article.url:
+            groups[index][2].add(article.url)
+            url_index.setdefault(article.url, set()).add(index)
+        title_index.setdefault(title, set()).add(index)
+        for term in terms:
+            term_index.setdefault(term, set()).add(index)
+
+    now = datetime.now(timezone.utc)
+    now_seconds = (now - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
+
+    def priority(group: tuple[TrendingArticle, set[str], set[str]]) -> tuple[float, float]:
+        published = _published_seconds(group[0])
+        freshness = 0.0 if published == float("-inf") else 1 / (1 + max(0.0, now_seconds - published) / 86400)
+        coverage = 0.5 * math.log2(max(1, min(len(group[1]), 4)))
+        return freshness + coverage, published
+
+    groups.sort(key=priority, reverse=True)
+    return [article for article, _, _ in groups[:limit]]
+
+
+def clear_cache() -> None:
+    """Forget cached headlines and publisher feeds, including results of older in-flight requests."""
+    global _cache_generation, _feed_cache_generation
+    with _cache_lock, _feed_cache_lock:
+        _cache_generation += 1
+        _feed_cache_generation += 1
         _cache.clear()
+        _feed_cache.clear()
 
 
 def _remember_listed(articles: Iterable[Article], live: bool) -> None:
@@ -647,6 +791,48 @@ def _read_google_news_feed(url: str, topic: str) -> list[Article]:
         article = _parse_item(entry)
         if article is not None:
             articles.append(article)
+    return articles
+
+
+def fetch_bing_news(search: str, hours: int) -> list[Article]:
+    """Search Bing News RSS when the primary search source has no results."""
+    try:
+        response = _session().get(
+            BING_NEWS_RSS_URL,
+            params={"q": search, "format": "rss", "mkt": "en-US"},
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            headers=SHORT_HEADERS,
+        )
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+    except (requests.RequestException, ET.ParseError) as exc:
+        logger.warning("Bing News RSS is unavailable for %r: %s", search, exc)
+        return []
+
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    articles = []
+    for entry in root.findall("./channel/item"):
+        fields = {child.tag.rsplit("}", 1)[-1]: child.text for child in entry}
+        source = clean_text(fields.get("Source")) or "Bing News"
+        article = _parse_feed_entry(entry, source)
+        if article is None:
+            continue
+        published = _parse_iso8601(article.published)
+        if published is None or published.tzinfo is None or published < cutoff:
+            continue
+        if not _matches_search(f"{article.title} {clean_text(fields.get('description'))}", search):
+            continue
+        parsed = urlparse(article.url)
+        if parsed.hostname in ("bing.com", "www.bing.com") and parsed.path == "/news/apiclick.aspx":
+            destination = _http_url((parse_qs(parsed.query).get("url") or [""])[0])
+            if destination:
+                article = article.model_copy(update={"url": destination})
+        image = _http_url(fields.get("Image"))
+        if image and urlparse(image).hostname == "www.bing.com":
+            image = urlparse(image)._replace(scheme="https").geturl()
+        if image:
+            article = article.model_copy(update={"image_url": image})
+        articles.append(article)
     return articles
 
 
@@ -1023,6 +1209,13 @@ def _newsapi_key() -> str:
 
 def fetch_news_articles(category: NewsCategory, hours: int, search: Optional[str] = None, limit: int = 30) -> list[Article]:
     articles = fetch_publisher_feeds(category, hours, search=search)
+    if search and search.strip():
+        additional = _fetch_newsapi_articles(category, hours, search=search, limit=50) if _newsapi_key() else []
+        if not additional:
+            additional = fetch_google_news(category, hours, search=search)
+        if not additional:
+            additional = fetch_bing_news(search.strip(), hours)
+        return [*additional, *articles]
     if articles:
         return articles
     if _newsapi_key():
@@ -1044,7 +1237,6 @@ def fetch_publisher_feeds(category: NewsCategory, hours: int, search: Optional[s
         return []
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     articles: list[Article] = []
-    seen: set[str] = set()
     for feed_articles in _feed_pool.map(lambda feed: _cached_publisher_feed(*feed), feeds):
         for article in feed_articles:
             published = _parse_iso8601(article.published)
@@ -1055,13 +1247,48 @@ def fetch_publisher_feeds(category: NewsCategory, hours: int, search: Optional[s
                     continue
             elif not _category_title_matches(category, article.title):
                 continue
-            title_key = normalize(article.title)
-            if article.url in seen or title_key in seen:
-                continue
-            seen.update((article.url, title_key))
             articles.append(article)
     articles.sort(key=lambda article: article.published, reverse=True)
     return articles
+
+
+def same_story(first: Article, second: Article) -> bool:
+    """Identify likely duplicate reports without treating a shared topic as the same story."""
+    if first.url and first.url == second.url:
+        return True
+    if normalize(first.title) == normalize(second.title):
+        return True
+
+    first_time, second_time = _parse_iso8601(first.published), _parse_iso8601(second.published)
+    if first_time and second_time and first_time.tzinfo and second_time.tzinfo:
+        if abs((first_time - second_time).total_seconds()) > RELATED_MAX_HOURS_APART * 3600:
+            return False
+
+    markers = r"\b(?:\d+(?:[.,:/-]\d+)*|first|second|third|fourth|fifth)\b"
+    first_markers = set(re.findall(markers, first.title.casefold()))
+    second_markers = set(re.findall(markers, second.title.casefold()))
+    if first_markers and second_markers and first_markers != second_markers:
+        return False
+
+    shared, overlap, jaccard = headline_similarity(first.title, second.title)
+    if (shared >= 4 and overlap >= 0.8 and jaccard >= 0.65) or (
+        shared >= 5 and overlap >= 0.65 and jaccard >= 0.4
+    ):
+        return True
+    if first.context and second.context and shared >= 2:
+        context_shared, context_overlap, context_jaccard = headline_similarity(first.context, second.context)
+        return context_shared >= 8 and context_overlap >= 0.8 and context_jaccard >= 0.65
+    return False
+
+
+def _deduplicate_stories(articles: Iterable[Article], limit: int) -> list[Article]:
+    unique: list[Article] = []
+    for article in articles:
+        if not any(same_story(article, previous) for previous in unique):
+            unique.append(article)
+            if len(unique) >= limit:
+                break
+    return unique
 
 
 def _parse_iso8601(value: str) -> Optional[datetime]:
@@ -1074,12 +1301,14 @@ def _parse_iso8601(value: str) -> Optional[datetime]:
 def _cached_publisher_feed(source: str, url: str) -> list[Article]:
     now = time.monotonic()
     with _feed_cache_lock:
+        generation = _feed_cache_generation
         cached = _feed_cache.get(url)
     if cached is not None and cached[0] > now:
         return cached[1]
     articles = _read_publisher_feed(source, url)
     with _feed_cache_lock:
-        _feed_cache[url] = (now + PUBLISHER_FEED_TTL_SECONDS, articles)
+        if generation == _feed_cache_generation:
+            _feed_cache[url] = (now + PUBLISHER_FEED_TTL_SECONDS, articles)
     return articles
 
 
@@ -1129,7 +1358,7 @@ def _parse_feed_entry(entry: ET.Element, source: str) -> Optional[Article]:
 
 
 def _fetch_newsapi_articles(category: NewsCategory, hours: int, search: Optional[str] = None, limit: int = 30) -> list[Article]:
-    params = _newsapi_params(category, search, limit)
+    params = _newsapi_params(category, hours, search, limit)
     try:
         response = requests.get(
             f"{NEWSAPI_BASE_URL}/everything",
@@ -1148,6 +1377,7 @@ def _fetch_newsapi_articles(category: NewsCategory, hours: int, search: Optional
         return []
 
     articles: list[Article] = []
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     for item in payload.get("articles", []) or []:
         title = clean_text(item.get("title"))
         url = _http_url(item.get("url"))
@@ -1158,6 +1388,9 @@ def _fetch_newsapi_articles(category: NewsCategory, hours: int, search: Optional
         if not search and not _category_title_matches(category, title):
             continue
         published = item.get("publishedAt") or ""
+        published_at = _parse_iso8601(published)
+        if published_at is None or published_at.tzinfo is None or published_at < cutoff:
+            continue
         source = clean_text(item.get("source", {}).get("name")) or "NewsAPI"
         # Stories without a usable description get the publisher's summary from the article page instead.
         context = pick_summary((item.get("description") or "",), title)
@@ -1182,7 +1415,7 @@ def _newsapi_query(category: NewsCategory, search: Optional[str] = None) -> str:
     return category.topic
 
 
-def _newsapi_params(category: NewsCategory, search: Optional[str] = None, limit: int = 30) -> dict[str, str]:
+def _newsapi_params(category: NewsCategory, hours: int, search: Optional[str] = None, limit: int = 30) -> dict[str, str]:
     query = _newsapi_query(category, search)
     search_terms = [part for part in re.split(r"\s+", query) if part]
     q_in_title = ' '.join(search_terms[:6]) if search_terms else query
@@ -1194,26 +1427,23 @@ def _newsapi_params(category: NewsCategory, search: Optional[str] = None, limit:
         'sortBy': 'relevancy' if search else 'publishedAt',
         'apiKey': _newsapi_key(),
     }
-    if search:
-        params['from'] = (datetime.now(timezone.utc) - timedelta(days=30)).strftime('%Y-%m-%dT%H:%M:%SZ')
-    else:
-        params['from'] = (datetime.now(timezone.utc) - timedelta(days=7)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    params['from'] = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ')
     return params
 
 
 def _search_tokens(value: Optional[str]) -> list[str]:
-    return [token for token in re.findall(r"[a-z0-9]+", (value or "").lower()) if len(token) > 2]
+    return re.findall(r"[^\W_]+", (value or "").casefold())
 
 
 def _matches_search(text: str, search: Optional[str]) -> bool:
     tokens = _search_tokens(search)
     if not tokens:
-        return True
-    haystack = (text or "").lower()
+        return bool(search and search.strip() and search.strip().casefold() in (text or "").casefold())
+    haystack = (text or "").casefold()
     if not haystack:
         return False
     for token in tokens:
-        if not re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", haystack):
+        if not re.search(rf"(?<!\w){re.escape(token)}(?!\w)", haystack):
             return False
     return True
 

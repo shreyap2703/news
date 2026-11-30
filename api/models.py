@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from pydantic.alias_generators import to_camel
 
+MAX_LOOKBACK_HOURS = 30 * 24
+
 
 class ApiModel(BaseModel):
     """Base model that exposes camelCase JSON keys to the React client."""
@@ -34,6 +36,16 @@ class NewsResponse(ApiModel):
     using_fallback: bool
 
 
+class TrendingArticle(Article):
+    category: Category
+
+
+class TrendingResponse(ApiModel):
+    hours: int
+    articles: list[TrendingArticle]
+    using_fallback: bool
+
+
 class RecommendationReason(ApiModel):
     """Which of the reader's interests a recommended story comes from."""
 
@@ -55,7 +67,7 @@ class RecommendationsResponse(ApiModel):
 
 class BriefingRequest(ApiModel):
     category: str
-    hours: int = Field(default=24, ge=1, le=168)
+    hours: int = Field(default=24, ge=1, le=MAX_LOOKBACK_HOURS)
     limit: int = Field(default=30, ge=1, le=50)
     api_key: SecretStr = Field(min_length=1)
 
@@ -75,3 +87,13 @@ class AskRequest(ApiModel):
     url: str = Field(min_length=1, max_length=2048, description="Article URL from a recent /api/news response.")
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
     history: list[AskMessage] = Field(default_factory=list, max_length=20)
+
+
+class TranslationRequest(ApiModel):
+    language: Literal["hi", "te"]
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class TranslationResponse(ApiModel):
+    title: str
+    context: str

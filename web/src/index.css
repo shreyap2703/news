@@ -333,6 +333,29 @@ select {
   white-space: nowrap;
 }
 
+.navbar-language {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.45rem;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.navbar-language-code {
+  display: none;
+}
+
+.navbar-language select {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
 /* The signed-in user's round badge, with the first two letters of their name. A ring appears around it on hover and
    while its menu is open. */
 .navbar-user {
@@ -371,6 +394,10 @@ select {
 
 .profile-menu {
   position: relative;
+}
+
+.guest-account-menu {
+  display: none;
 }
 
 /* The top padding bridges the gap between the button and the menu, so moving the pointer down to it keeps it open. */
@@ -611,6 +638,103 @@ h1 {
 .field-value {
   color: var(--accent-soft);
   font-variant-numeric: tabular-nums;
+}
+
+.briefing-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(28, 48, 77, 0.95), rgba(31, 38, 72, 0.95));
+  color: var(--text-strong);
+  cursor: pointer;
+  list-style: none;
+}
+
+.briefing-picker-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.briefing-picker-trigger[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.briefing-picker-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 10px;
+  background: rgba(125, 211, 252, 0.12);
+  font-size: 1.1rem;
+}
+
+.briefing-picker-chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  margin-left: auto;
+  border-radius: 50%;
+  background: rgba(125, 211, 252, 0.13);
+  transition: transform 0.2s ease;
+}
+
+.briefing-picker-chevron::before {
+  content: '';
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-top: -0.2rem;
+  border-right: 2px solid var(--accent-soft);
+  border-bottom: 2px solid var(--accent-soft);
+  transform: rotate(45deg);
+}
+
+.briefing-picker[open] .briefing-picker-chevron {
+  transform: rotate(180deg);
+}
+
+.briefing-picker-options {
+  display: grid;
+  gap: 0.2rem;
+  max-height: min(23rem, 45vh);
+  overflow-y: auto;
+  margin-top: 0.45rem;
+  padding: 0.4rem;
+  border: 1px solid rgba(125, 211, 252, 0.2);
+  border-radius: 15px;
+  background: #101e34;
+}
+
+.briefing-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.briefing-picker-option:hover,
+.briefing-picker-option[aria-pressed='true'] {
+  background: rgba(125, 211, 252, 0.14);
+}
+
+.briefing-picker-check {
+  margin-left: auto;
+  color: var(--accent-soft);
+  font-weight: 700;
 }
 
 .field select,
@@ -983,6 +1107,75 @@ a.button {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.6rem;
+}
+
+.share-button-container {
+  position: relative;
+  display: inline-flex;
+}
+
+.share-notice {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.5rem);
+  z-index: 3;
+  width: max-content;
+  max-width: min(16rem, 80vw);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 0.65rem;
+  background: #182b44;
+  color: #e3f2ff;
+  font-size: 0.875rem;
+  box-shadow: 0 0.4rem 1rem rgba(0, 0, 0, 0.25);
+}
+
+.share-notice-error {
+  border-color: #fca5a5;
+}
+
+.shared-story-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+  width: min(100% - 2rem, 68rem);
+  margin: 2rem auto 3rem;
+}
+
+.shared-story-page .carousel {
+  width: 100%;
+}
+
+.shared-story-page .caption {
+  margin: 0;
+}
+
+.shared-story-page .story-title {
+  font-size: clamp(1.25rem, 1rem + 1cqi, 1.65rem);
+}
+
+.shared-story-page .story-context {
+  font-size: 1rem;
+  text-align: left;
+}
+
+.shared-story-page > .button {
+  align-self: center;
+}
+
+.bookmark-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.bookmark-button[aria-pressed='true'] svg {
+  fill: currentColor;
 }
 
 /* Wide cards place the text beside the picture, so the headline, picture and summary all fit on one screen. */
@@ -1544,6 +1737,99 @@ a.button {
   overflow-wrap: anywhere;
 }
 
+.profile-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+
+.profile-section h2, .profile-section h3, .profile-section .field-help {
+  margin: 0;
+}
+
+.profile-section h2 { font-size: 1.2rem; }
+.profile-section h3 { font-size: 0.95rem; }
+
+.button-danger {
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+  box-shadow: none;
+  color: #fca5a5;
+}
+
+.button-danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.2);
+}
+
+.confirm-dialog {
+  width: min(27rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(2, 6, 23, 0.75);
+}
+
+.confirm-dialog h2 {
+  margin: 0 0 0.75rem;
+}
+
+.confirm-dialog p {
+  color: var(--text-soft);
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.saved-stories {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-stories li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.briefing-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: 0;
+  padding-left: 1.5rem;
+}
+
+.briefing-preview-list li {
+  padding-left: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.briefing-preview-list .field-help {
+  display: block;
+  margin-top: 0.25rem;
+}
+
 /* Preferences (welcome) page */
 
 .visually-hidden {
@@ -1840,36 +2126,10 @@ a.button {
 
 /* Responsive & motion */
 
-/* Medium widths: the title sits beside the Home link instead of in the centre, so the search box keeps a usable
-   width next to the account buttons. */
-@media (min-width: 901px) and (max-width: 1279px) {
-  .navbar {
-    grid-template-columns: auto auto minmax(0, 1fr);
-  }
-
-  .navbar-brand-wrap,
-  .navbar.is-scrolled .navbar-brand-wrap {
-    justify-self: start;
-    margin-left: 0;
-  }
-
-  .navbar.is-scrolled .navbar-brand {
-    transform: none;
-  }
-
-  .navbar-search {
-    flex: 1 1 auto;
-    max-width: 26rem;
-  }
-}
-
-@media (max-width: 900px) {
-  .dashboard {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+@media (max-width: 1279px) {
   /* The search moves to its own full-width row under the links, masthead and account buttons. */
   .navbar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       'links brand account'
       'search search search';
@@ -1909,6 +2169,31 @@ a.button {
 
   .navbar.is-scrolled .navbar-brand {
     transform: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .dashboard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .navbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand brand'
+      'links account'
+      'search search';
+  }
+
+  .navbar:not(:has(.navbar-search)) {
+    grid-template-areas:
+      'brand brand'
+      'links account';
+  }
+
+  .navbar-links {
+    flex-wrap: wrap;
+    max-width: 100%;
   }
 
   /* The settings become a compact grid above the stories instead of a tall column. */
@@ -1971,7 +2256,6 @@ a.button {
 
 @media (max-width: 640px) {
   .navbar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0.6rem 0.5rem;
   }
 
@@ -1992,31 +2276,92 @@ a.button {
   }
 }
 
-/* Phones: the title gets its own row above the buttons, so it stays readable instead of being squeezed out. */
-@media (max-width: 520px) {
+/* Phones: give navigation and account controls their own rows so neither can overlap the other. */
+@media (max-width: 700px) {
+  .guest-account-menu {
+    display: block;
+  }
+
+  .navbar-account .navbar-auth-link {
+    display: none;
+  }
+
   .navbar {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
-      'brand brand'
-      'links account'
-      'search search';
+      'brand'
+      'links'
+      'account'
+      'search';
     row-gap: 0.55rem;
     padding-block: 0.6rem;
   }
 
   .navbar:not(:has(.navbar-search)) {
     grid-template-areas:
+      'brand'
+      'links'
+      'account';
+  }
+
+  .navbar:has(.navbar-user) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'brand brand'
+      'links account'
+      'search search';
+  }
+
+  .navbar:has(.navbar-user):not(:has(.navbar-search)) {
+    grid-template-areas:
       'brand brand'
       'links account';
+  }
+
+  .navbar:has(.navbar-user) .navbar-link {
+    padding-inline: 0.5rem;
+    font-size: 0.85rem;
   }
 
   .navbar-brand {
     font-size: clamp(1.2rem, 0.85rem + 1.6vw, 1.4rem);
   }
 
-  /* With larger text settings the links wrap onto a second line instead of running under the log in buttons. */
   .navbar-links {
     flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .navbar-account {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+
+  .navbar-language-code {
+    display: inline;
+  }
+
+  .navbar-language::after {
+    content: '';
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-0.1rem) rotate(45deg);
+  }
+
+  .navbar-language select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+  }
+
+  .navbar-language:has(select:focus-visible) {
+    outline: 2px solid var(--accent-soft);
+    outline-offset: 2px;
   }
 
   /* The section list gets the full width, so long section names are not cut off. */
@@ -2026,6 +2371,27 @@ a.button {
 
   .sidebar .field:has(input[type='range']) {
     grid-column: auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .navbar:has(.navbar-user) .navbar-link {
+    padding-inline: 0.3rem;
+    font-size: 0.8rem;
+  }
+
+  .navbar:has(.navbar-user) .navbar-language {
+    gap: 0.15rem;
+    padding: 0.35rem;
+  }
+
+  .navbar:has(.navbar-user) .navbar-language > span:first-child {
+    display: none;
+  }
+
+  .navbar:has(.navbar-user) .navbar-user .avatar {
+    width: 2rem;
+    height: 2rem;
   }
 }
 

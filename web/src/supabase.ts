@@ -1,7 +1,9 @@
 import type { PostgrestError, Session, SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from './database.types.ts'
+import type { Article } from './types.ts'
 
 export type Profile = Database['public']['Tables']['profiles']['Row']
+export type SavedStory = Database['public']['Tables']['saved_stories']['Row']
 
 const PROFILE_COLUMNS = 'id, full_name, preferences, created_at, updated_at'
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL?.trim() ?? ''
@@ -91,11 +93,33 @@ export async function signUp(email: string, password: string, fullName: string):
   return data.session !== null
 }
 
+export async function resendSignUpConfirmation(email: string): Promise<void> {
+  const supabase = await getSupabase()
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+    options: { emailRedirectTo: `${window.location.origin}/welcome` },
+  })
+  if (error) throw await toAuthError(error)
+}
+
 /** Signs out this browser only. That succeeds even if Supabase cannot be reached to revoke the session. */
 export async function logOut(): Promise<void> {
   const supabase = await getSupabase()
   const { error } = await supabase.auth.signOut({ scope: 'local' })
   if (error) console.warn('Signed out locally, but Supabase could not revoke the session:', error.message)
+}
+
+/** Permanently deletes the current authenticated account and its dependent data. */
+export async function deleteOwnAccount(): Promise<void> {
+  const supabase = await getSupabase()
+  const { error } = await supabase.rpc('delete_own_account')
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      throw new Error('Account deletion is not set up yet. Run the account deletion migration in Supabase (see the README).')
+    }
+    throw new Error(error.message)
+  }
 }
 
 function profileError(error: PostgrestError): Error {
@@ -146,4 +170,39 @@ export async function savePreferences(userId: string, preferences: Json): Promis
     .single()
   if (error) throw profileError(error)
   return data
+}
+
+function savedStoriesError(error: PostgrestError): Error {
+  if (error.code === 'PGRST205' || error.code === '42P01') {
+    return new Error('Saved stories are not set up yet. Run the saved stories migration in Supabase (see the README).')
+  }
+  return new Error(error.message)
+}
+
+export async function fetchSavedStories(userId: string): Promise<SavedStory[]> {
+  const supabase = await getSupabase()
+  const { data, error } = await supabase
+    .from('saved_stories')
+    .select('user_id, url, title, source, published, saved_at')
+    .eq('user_id', userId)
+    .order('saved_at', { ascending: false })
+  if (error) throw savedStoriesError(error)
+  if (data.some((story) => !isHttpUrl(story.url))) throw new Error('A saved story has an invalid URL.')
+  return data
+}
+
+export async function saveStory(userId: string, article: Pick<Article, 'url' | 'title' | 'source' | 'published'>): Promise<void> {
+  if (!isHttpUrl(article.url)) throw new Error('This story does not have a valid article link.')
+  const supabase = await getSupabase()
+  const { error } = await supabase.from('saved_stories').upsert(
+    { user_id: userId, url: article.url, title: article.title, source: article.source, published: article.published },
+    { onConflict: 'user_id,url', ignoreDuplicates: true },
+  )
+  if (error) throw savedStoriesError(error)
+}
+
+export async function removeSavedStory(userId: string, url: string): Promise<void> {
+  const supabase = await getSupabase()
+  const { error } = await supabase.from('saved_stories').delete().eq('user_id', userId).eq('url', url)
+  if (error) throw savedStoriesError(error)
 }

@@ -21,6 +21,16 @@ export interface NewsResponse {
   usingFallback: boolean
 }
 
+export interface TrendingArticle extends Article {
+  category: Category
+}
+
+export interface TrendingResponse {
+  hours: number
+  articles: TrendingArticle[]
+  usingFallback: boolean
+}
+
 /** Which of the reader's interests a recommended story comes from. */
 export interface RecommendationReason {
   kind: 'topic' | 'section' | 'city'

@@ -30,9 +30,41 @@ export type Database = {
         }
         Relationships: []
       }
+      saved_stories: {
+        Row: {
+          user_id: string
+          url: string
+          title: string
+          source: string
+          published: string
+          saved_at: string
+        }
+        Insert: {
+          user_id: string
+          url: string
+          title: string
+          source: string
+          published?: string
+          saved_at?: string
+        }
+        Update: {
+          user_id?: string
+          url?: string
+          title?: string
+          source?: string
+          published?: string
+          saved_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: { [_ in never]: never }
-    Functions: { [_ in never]: never }
+    Functions: {
+      delete_own_account: {
+        Args: Record<string, never>
+        Returns: undefined
+      }
+    }
     Enums: { [_ in never]: never }
     CompositeTypes: { [_ in never]: never }
   }

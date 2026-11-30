@@ -1,7 +1,21 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { BRIEFING_SETTINGS_ID } from '../briefingMenu.ts'
 import { HEADLINE_LIMIT, LOOK_BACK_OPTIONS } from '../filters.ts'
+import { categoryLabel, useLanguage, type MessageKey } from '../language.ts'
+import { SECTION_ICONS } from '../preferences.ts'
 import type { Category } from '../types.ts'
+import BriefingPicker from './BriefingPicker.tsx'
+
+const LOOK_BACK_ICONS: Record<number, string> = {
+  6: '⏳',
+  24: '🌤️',
+  72: '✨',
+  168: '🗓️',
+  720: '🌙',
+}
+const LOOK_BACK_LABELS: Record<number, MessageKey> = {
+  6: 'hours6', 24: 'hours24', 72: 'hours72', 168: 'hours168', 720: 'hours720',
+}
 
 interface SidebarProps {
   title?: string
@@ -38,6 +52,7 @@ export default function Sidebar({
   children,
 }: SidebarProps) {
   const sidebarRef = useRef<HTMLElement>(null)
+  const { language, t } = useLanguage()
 
   // Opening the menu moves the focus into it, so keyboard and screen reader users land on the settings.
   useEffect(() => {
@@ -49,7 +64,7 @@ export default function Sidebar({
       id={BRIEFING_SETTINGS_ID}
       ref={sidebarRef}
       className={menuOpen ? 'sidebar is-open' : 'sidebar'}
-      aria-label="Briefing settings"
+      aria-label={t('settings')}
       role={menuOpen ? 'dialog' : undefined}
       aria-modal={menuOpen || undefined}
       tabIndex={-1}
@@ -58,8 +73,8 @@ export default function Sidebar({
       }}
     >
       <div className="sidebar-header">
-        <h2 className="sidebar-title">{title}</h2>
-        <button type="button" className="sidebar-close" aria-label="Close briefing settings" onClick={onCloseMenu}>
+        <h2 className="sidebar-title">{title === 'Your briefing' ? t('yourBriefing') : title === 'Your interests' ? t('yourInterests') : title}</h2>
+        <button type="button" className="sidebar-close" aria-label={t('closeSettings')} onClick={onCloseMenu}>
           <span aria-hidden="true">×</span>
         </button>
       </div>
@@ -67,36 +82,33 @@ export default function Sidebar({
       {children}
 
       {categories && onCategoryChange && (
-        <label className="field">
-          <span className="field-label">News section</span>
-          <select
-            value={category}
-            onChange={(event) => onCategoryChange(event.target.value)}
-            disabled={categories.length === 0}
-          >
-            {categories.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <BriefingPicker
+          label={t('newsSection')}
+          value={category}
+          options={categories.map((item) => ({
+            value: item.id,
+            label: categoryLabel(language, item.id, item.label),
+            icon: SECTION_ICONS[item.id] ?? '📰',
+          }))}
+          onChange={onCategoryChange}
+          placeholder={t('loadingSections')}
+        />
       )}
 
-      <label className="field">
-        <span className="field-label">Look back</span>
-        <select value={hours} onChange={(event) => onHoursChange(Number(event.target.value))}>
-          {LOOK_BACK_OPTIONS.map((option) => (
-            <option key={option.hours} value={option.hours}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <BriefingPicker
+        label={t('lookBack')}
+        value={hours}
+        options={LOOK_BACK_OPTIONS.map((option) => ({
+          value: option.hours,
+          label: t(LOOK_BACK_LABELS[option.hours]),
+          icon: LOOK_BACK_ICONS[option.hours],
+        }))}
+        onChange={onHoursChange}
+      />
 
       <label className="field">
         <span className="field-label">
-          Number of headlines <output className="field-value">{limit}</output>
+          {t('headlines')} <output className="field-value">{limit}</output>
         </span>
         <input
           type="range"
@@ -108,10 +120,8 @@ export default function Sidebar({
         />
       </label>
 
-      <span className="chip">English-only mode</span>
-
       <button type="button" className="button button-block" onClick={onRefresh}>
-        {refreshLabel}
+        {refreshLabel === 'Refresh headlines' ? t('refresh') : refreshLabel === 'Refresh recommendations' ? t('refreshRecommendations') : refreshLabel}
       </button>
     </aside>
   )

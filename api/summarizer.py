@@ -221,9 +221,14 @@ def _terms(text: str) -> list[str]:
     ]
 
 
+def headline_terms(text: str) -> set[str]:
+    """Return the comparable terms used when matching headlines."""
+    return set(_terms(text))
+
+
 def headline_similarity(first: str, second: str) -> tuple[int, float, float]:
     """Compare two headlines' key terms: (shared terms, share of the shorter headline's terms, Jaccard index)."""
-    first_terms, second_terms = set(_terms(first)), set(_terms(second))
+    first_terms, second_terms = headline_terms(first), headline_terms(second)
     if not first_terms or not second_terms:
         return 0, 0.0, 0.0
     shared = len(first_terms & second_terms)
