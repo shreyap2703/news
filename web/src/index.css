@@ -487,6 +487,142 @@ select {
   cursor: pointer;
 }
 
+.navbar-theme {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.navbar-theme-select {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 1px solid rgba(125, 211, 252, 0.3);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.navbar-theme-select:hover,
+.navbar-theme-select[aria-expanded='true'] {
+  border-color: var(--accent-soft);
+  background: var(--surface-raised);
+}
+
+.navbar-theme-select:focus-visible,
+.navbar-theme-option:has(input:focus-visible) {
+  outline: 2px solid var(--accent-soft);
+  outline-offset: 2px;
+}
+
+.navbar-theme-select:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.navbar-theme-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  width: min(15rem, calc(100vw - 1.5rem));
+  padding: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 18px 40px -14px rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(18px);
+  animation: profile-menu-in 0.16s ease both;
+}
+
+.navbar-theme-options {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.navbar-theme-options legend {
+  padding: 0.25rem 0.55rem 0.5rem;
+  color: var(--text-strong);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.navbar-theme-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.navbar-theme-option:hover,
+.navbar-theme-option:has(input:checked) {
+  background: rgba(56, 189, 248, 0.13);
+}
+
+.navbar-theme-option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.navbar-theme-icon {
+  display: grid;
+  flex: 0 0 2.2rem;
+  place-items: center;
+  height: 2.2rem;
+  border-radius: 11px;
+  background: rgba(125, 211, 252, 0.13);
+}
+
+.navbar-theme-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.navbar-theme-text strong {
+  color: var(--text-strong);
+  font-size: 0.85rem;
+}
+
+.navbar-theme-text small {
+  margin-top: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.navbar-theme-check {
+  visibility: hidden;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.navbar-theme-option:has(input:checked) .navbar-theme-check {
+  visibility: visible;
+}
+
+.navbar-theme-error {
+  padding: 0.5rem;
+  color: var(--text);
+  font-size: 0.8rem;
+  white-space: normal;
+}
+
 /* The signed-in user's round badge, with the first two letters of their name. A ring appears around it on hover and
    while its menu is open. */
 .navbar-user {
@@ -2506,9 +2642,23 @@ a.button {
 }
 
 @media (max-width: 420px) {
+  .navbar {
+    column-gap: 0.25rem;
+  }
+
   .navbar:has(.navbar-user) .navbar-link {
-    padding-inline: 0.3rem;
-    font-size: 0.8rem;
+    padding-inline: 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .navbar:has(.navbar-user) .navbar-links,
+  .navbar:has(.navbar-user) .navbar-account {
+    gap: 0.2rem;
+  }
+
+  .navbar:has(.navbar-user) .navbar-theme-select {
+    width: 1.9rem;
+    height: 1.9rem;
   }
 
   .navbar:has(.navbar-user) .navbar-language {
@@ -2518,6 +2668,14 @@ a.button {
 
   .navbar:has(.navbar-user) .navbar-language > span:first-child {
     display: none;
+  }
+
+  .navbar:has(.navbar-user) .navbar-language-code {
+    font-size: 0.8rem;
+  }
+
+  .navbar:has(.navbar-user) .navbar-user {
+    padding: 0.1rem;
   }
 
   .navbar:has(.navbar-user) .navbar-user .avatar {

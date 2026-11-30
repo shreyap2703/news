@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { preferenceSetupPending, preferencesWithTheme } from '../src/preferences.ts'
-import { resolveTheme } from '../src/theme.ts'
+import { isTheme, resolveTheme } from '../src/theme.ts'
+
+test('only supported browser theme values are accepted', () => {
+  for (const theme of ['dark', 'light', 'system']) assert.equal(isTheme(theme), true)
+  for (const invalid of [null, '', 'Light', 'auto']) assert.equal(isTheme(invalid), false)
+})
 
 test('only the device-matched theme follows the device', () => {
   assert.equal(resolveTheme('system', true), 'light')
