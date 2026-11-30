@@ -5,6 +5,7 @@ import type {
   ChatTurn,
   NewsResponse,
   RecommendationsResponse,
+  TrendingResponse,
 } from './types.ts'
 
 export interface NewsQuery {
@@ -12,7 +13,7 @@ export interface NewsQuery {
   hours: number
   limit: number
   search?: string
-  /** Ask the API to clear its 10-minute cache before fetching. */
+  /** Ask the API to clear cached headlines and publisher feeds before fetching. */
   refresh?: boolean
 }
 
@@ -69,9 +70,26 @@ export function fetchNews({ category, hours, limit, search, refresh = false }: N
   return request<NewsResponse>(`/api/news?${params}`, { signal })
 }
 
+export function fetchTrending(
+  { hours, limit, refresh = false }: Pick<NewsQuery, 'hours' | 'limit' | 'refresh'>,
+  signal?: AbortSignal,
+): Promise<TrendingResponse> {
+  const params = new URLSearchParams({ hours: String(hours), limit: String(limit) })
+  if (refresh) params.set('refresh', 'true')
+  return request<TrendingResponse>(`/api/trending?${params}`, { signal })
+}
+
 /** Returns the story with a short summary built from several outlets' coverage of it. */
 export function fetchStorySummary(url: string, signal?: AbortSignal): Promise<Article> {
   return request<Article>(`/api/news/summary?${new URLSearchParams({ url })}`, { signal })
+}
+
+export function translateStory(url: string, language: 'hi' | 'te', signal?: AbortSignal): Promise<Pick<Article, 'title' | 'context'>> {
+  return request('/api/news/translate', {
+    method: 'POST',
+    body: JSON.stringify({ url, language }),
+    signal,
+  })
 }
 
 /** The reader's interests from their saved preferences, and the sidebar's choices. */
@@ -84,7 +102,7 @@ export interface RecommendationsQuery {
   hiddenSources: string[]
   hours: number
   limit: number
-  /** Ask the API to clear its 10-minute cache before fetching. */
+  /** Ask the API to clear cached headlines and publisher feeds before fetching. */
   refresh?: boolean
 }
 

@@ -4,6 +4,8 @@ export const LOOK_BACK_OPTIONS = [
   { hours: 6, label: 'Last 6 hours' },
   { hours: 24, label: 'Last 24 hours' },
   { hours: 72, label: 'Last 3 days' },
+  { hours: 168, label: 'Last 7 days' },
+  { hours: 720, label: 'Last 30 days' },
 ] as const
 
 export const HEADLINE_LIMIT = { min: 10, max: 50, step: 5 } as const

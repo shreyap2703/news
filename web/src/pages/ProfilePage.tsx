@@ -1,6 +1,8 @@
 import { Link } from 'react-router'
 import { signUpName } from '../auth.ts'
 import AccountPage from '../components/AccountPage.tsx'
+import AccountPrivacy from '../components/AccountPrivacy.tsx'
+import ProfileInterests from '../components/ProfileInterests.tsx'
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
 
@@ -37,12 +39,8 @@ export default function ProfilePage() {
             <Link to="/settings" className="button button-block">
               Edit in Settings
             </Link>
-            <p className="auth-switch">
-              Want different headlines?{' '}
-              <Link to="/welcome" className="text-link">
-                Edit your reading preferences
-              </Link>
-            </p>
+            <ProfileInterests profile={profile} />
+            <AccountPrivacy />
           </>
         )
       }}

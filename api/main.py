@@ -1,11 +1,14 @@
 """FastAPI entry point: JSON API for the React app, plus the built UI when web/dist exists."""
 
+import html
+import logging
 from pathlib import Path, PurePath
 from typing import Annotated
 
 import openai
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import StreamingResponse
+import requests
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import StringConstraints
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -14,14 +17,19 @@ from starlette.types import Scope
 
 from .ask import answer_question, describe_error, nvidia_api_key
 from .briefing import summarize_headlines
+from .email_delivery import unsubscribe, unsubscribe_secret, verify_unsubscribe_token
 from .models import (
     Article,
     AskRequest,
     BriefingRequest,
     BriefingResponse,
     Category,
+    MAX_LOOKBACK_HOURS,
     NewsResponse,
     RecommendationsResponse,
+    TrendingResponse,
+    TranslationRequest,
+    TranslationResponse,
 )
 from .news import (
     CATEGORIES,
@@ -31,10 +39,13 @@ from .news import (
     get_article_for_questions,
     get_news,
     get_story_summary,
+    get_trending,
 )
 from .recommendations import NoInterestsError, recommend
+from .translation import translate_story
 
 WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
+logger = logging.getLogger(__name__)
 # One followed topic, muted topic, or publisher name in a recommendations request.
 InterestText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 
@@ -86,10 +97,10 @@ def list_categories() -> list[Category]:
 @app.get("/api/news")
 def read_news(
     category: Annotated[str, Query(description="Section id from /api/categories.")],
-    hours: Annotated[int, Query(ge=1, le=168, description="Look-back window in hours.")] = 24,
+    hours: Annotated[int, Query(ge=1, le=MAX_LOOKBACK_HOURS, description="Look-back window in hours.")] = 24,
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum number of headlines.")] = 30,
     q: Annotated[str | None, Query(description="Optional search term to override the default category topic.")] = None,
-    refresh: Annotated[bool, Query(description="Clear the 10-minute cache and fetch again.")] = False,
+    refresh: Annotated[bool, Query(description="Clear cached headlines and publisher feeds, then fetch again.")] = False,
 ) -> NewsResponse:
     news_category = _find_category(category)
     result = get_news(news_category, hours, limit, refresh=refresh, search=q)
@@ -101,6 +112,16 @@ def read_news(
     )
 
 
+@app.get("/api/trending")
+def read_trending(
+    hours: Annotated[int, Query(ge=1, le=MAX_LOOKBACK_HOURS, description="Look-back window in hours.")] = 24,
+    limit: Annotated[int, Query(ge=1, le=50, description="Maximum number of stories.")] = 30,
+    refresh: Annotated[bool, Query(description="Clear cached headlines and publisher feeds, then fetch again.")] = False,
+) -> TrendingResponse:
+    result = get_trending(hours, limit, refresh=refresh)
+    return TrendingResponse(hours=hours, articles=list(result.articles), using_fallback=result.using_fallback)
+
+
 @app.get("/api/news/summary")
 def read_story_summary(
     url: Annotated[str, Query(description="Article URL from a recent /api/news response.")],
@@ -110,6 +131,23 @@ def read_story_summary(
     if article is None:
         raise HTTPException(status_code=404, detail="Unknown story. Only stories listed by /api/news can be summarized.")
     return article
+
+
+@app.post("/api/news/translate")
+def translate_news(request: TranslationRequest) -> TranslationResponse:
+    if not nvidia_api_key():
+        raise HTTPException(status_code=503, detail="News translation requires NVIDIA_API_KEY on the API server.")
+    article = get_story_summary(request.url)
+    if article is None:
+        raise HTTPException(status_code=404, detail="This story is no longer available for translation. Refresh the headlines.")
+    try:
+        title, context = translate_story(request.language, article.title, article.context)
+    except openai.OpenAIError as exc:
+        raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+    except ValueError as exc:
+        logger.warning("News translation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return TranslationResponse(title=title, context=context)
 
 
 @app.get("/api/recommendations")
@@ -129,9 +167,9 @@ def read_recommendations(
     hide_source: Annotated[
         list[InterestText] | None, Query(alias="hideSource", max_length=50, description="Publishers to leave out.")
     ] = None,
-    hours: Annotated[int, Query(ge=1, le=168, description="Look-back window in hours.")] = 24,
+    hours: Annotated[int, Query(ge=1, le=MAX_LOOKBACK_HOURS, description="Look-back window in hours.")] = 24,
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum number of stories.")] = 30,
-    refresh: Annotated[bool, Query(description="Clear the 10-minute cache and fetch again.")] = False,
+    refresh: Annotated[bool, Query(description="Clear cached headlines and publisher feeds, then fetch again.")] = False,
 ) -> RecommendationsResponse:
     """Return one feed combining the reader's sections, followed topics, and city, each story with its reason."""
     if refresh:
@@ -186,6 +224,44 @@ def create_briefing(request: BriefingRequest) -> BriefingResponse:
         detail = f"Could not generate the AI briefing: {_openai_error_message(exc)}"
         raise HTTPException(status_code=502, detail=detail) from exc
     return BriefingResponse(briefing=briefing)
+
+
+def _unsubscribe_user(token: str) -> str:
+    try:
+        secret = unsubscribe_secret()
+    except ValueError as exc:
+        logger.error("Unsubscribe is not configured: %s", exc)
+        raise HTTPException(status_code=503, detail="Unsubscribe is not configured.") from exc
+    try:
+        return verify_unsubscribe_token(token, secret)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="This unsubscribe link is invalid.") from exc
+
+
+@app.get("/api/briefing/unsubscribe", response_class=HTMLResponse)
+def unsubscribe_confirmation(token: Annotated[str, Query(max_length=128)]) -> HTMLResponse:
+    _unsubscribe_user(token)
+    action = f"/api/briefing/unsubscribe?token={html.escape(token, quote=True)}"
+    return HTMLResponse(
+        f'<!doctype html><html lang="en"><title>Unsubscribe</title><h1>Unsubscribe from daily briefings?</h1>'
+        f'<form method="post" action="{action}"><button type="submit">Unsubscribe</button></form></html>',
+        headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/briefing/unsubscribe", response_class=HTMLResponse)
+def unsubscribe_briefing(token: Annotated[str, Query(max_length=128)]) -> HTMLResponse:
+    user_id = _unsubscribe_user(token)
+    try:
+        unsubscribe(user_id)
+    except (requests.RequestException, ValueError) as exc:
+        logger.exception("Could not unsubscribe a briefing recipient.")
+        raise HTTPException(status_code=503, detail="Could not unsubscribe right now. Please try again.") from exc
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><title>Unsubscribed</title><h1>Unsubscribed</h1>'
+        '<p>You will no longer receive daily briefing emails.</p></html>',
+        headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"},
+    )
 
 
 # Registered last so the /api routes above take precedence over the static files.

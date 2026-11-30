@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation } from 'react-router'
 import { errorMessage } from '../api.ts'
 import { MAX_NAME_LENGTH, useAuth } from '../auth.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
-import { logIn, signUp, supabaseSetupProblem } from '../supabase.ts'
+import { logIn, resendSignUpConfirmation, signUp, supabaseSetupProblem } from '../supabase.ts'
 
 type AuthMode = 'login' | 'signup'
 
@@ -12,6 +12,8 @@ type SubmitState =
   | { status: 'submitting' }
   | { status: 'error'; message: string }
   | { status: 'check-email'; email: string }
+
+type ResendState = { status: 'idle' } | { status: 'sending' } | { status: 'sent' } | { status: 'error'; message: string }
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -51,6 +53,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [submit, setSubmit] = useState<SubmitState>({ status: 'idle' })
+  const [resend, setResend] = useState<ResendState>({ status: 'idle' })
   const text = TEXT[mode]
 
   // Signed-in users do not need this page. This also completes a successful login or sign-up: the auth listener
@@ -85,6 +88,16 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
 
   const submitting = submit.status === 'submitting'
 
+  async function resendConfirmation(emailAddress: string) {
+    setResend({ status: 'sending' })
+    try {
+      await resendSignUpConfirmation(emailAddress)
+      setResend({ status: 'sent' })
+    } catch (error) {
+      setResend({ status: 'error', message: errorMessage(error) })
+    }
+  }
+
   return (
     <main className="page">
       <section className="card" aria-labelledby="auth-title">
@@ -97,10 +110,15 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         ) : submit.status === 'check-email' ? (
           <>
             <Alert kind="success">
-              Almost there! We sent a confirmation link to <strong>{submit.email}</strong>. Open it to activate your
-              account, then log in.
+              Check <strong>{submit.email}</strong> for a confirmation link. Open it to activate your account.
             </Alert>
-            <Link to="/login" className="button button-block">
+            <p className="caption">If the email hasn’t arrived, check your spam folder or request another link.</p>
+            {resend.status === 'sent' && <Alert kind="success">If confirmation is needed, another link has been requested.</Alert>}
+            {resend.status === 'error' && <Alert kind="error">Could not resend the confirmation: {resend.message}</Alert>}
+            <button type="button" className="button button-ghost button-block" disabled={resend.status === 'sending'} onClick={() => void resendConfirmation(submit.email)}>
+              {resend.status === 'sending' ? 'Sending...' : 'Resend confirmation email'}
+            </button>
+            <Link to="/login" state={location.state} className="button button-block">
               Go to log in
             </Link>
           </>
