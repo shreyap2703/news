@@ -149,11 +149,8 @@ export default function NavBar() {
             ) : (
               <>
                 <ProfileMenu guest />
-                <NavLink to="/login" className="button button-ghost button-small navbar-auth-link">
-                  {t('login')}
-                </NavLink>
                 <NavLink to="/signup" className="button button-small navbar-auth-link">
-                  {t('signup')}
+                  {t('loginSignup')}
                 </NavLink>
               </>
             )

@@ -11,6 +11,7 @@ const translations = {
   trendingEmpty: ['No trending stories are available for this time window.', 'इस समय सीमा में कोई चर्चित खबर उपलब्ध नहीं है।', 'ఈ సమయ పరిధిలో ట్రెండింగ్ వార్తలు అందుబాటులో లేవు.'],
   login: ['Log in', 'लॉग इन', 'లాగిన్'],
   signup: ['Sign up', 'साइन अप', 'సైన్ అప్'],
+  loginSignup: ['Login/SignUp', 'लॉग इन/साइन अप', 'లాగిన్/సైన్ అప్'],
   accountMenu: ['Account menu', 'अकाउंट मेनू', 'ఖాతా మెను'],
   language: ['Language', 'भाषा', 'భాష'],
   search: ['Search', 'खोजें', 'వెతకండి'],

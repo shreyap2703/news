@@ -15,10 +15,13 @@ import {
   SOURCE_OPTIONS,
   SUGGESTED_TOPICS,
   parsePreferences,
+  preferenceSetupPending,
   type Preferences,
 } from '../preferences.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
+import ThemePicker from '../components/ThemePicker.tsx'
 import { savePreferences } from '../supabase.ts'
+import { useThemePreview } from '../theme.ts'
 import type { Category } from '../types.ts'
 
 const STEPS = ['Interests', 'Reading style', 'Updates'] as const
@@ -97,6 +100,9 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
   const [categories, setCategories] = useState<Category[]>([])
   const [categoriesError, setCategoriesError] = useState<string | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
+  const setThemePreview = useThemePreview()
+
+  useEffect(() => () => setThemePreview(null), [setThemePreview])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -311,16 +317,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
             </Group>
 
             <Group title="Theme">
-              <div className="pref-tiles">
-                <Tile title="🌙 Dark" text="Easy on the eyes at night." pressed={prefs.theme === 'dark'} onClick={() => update({ theme: 'dark' })} />
-                <Tile title="☀️ Light" text="Classic newspaper look." pressed={prefs.theme === 'light'} onClick={() => update({ theme: 'light' })} />
-                <Tile
-                  title="💻 Match my device"
-                  text="Switches with your phone or computer setting."
-                  pressed={prefs.theme === 'system'}
-                  onClick={() => update({ theme: 'system' })}
-                />
-              </div>
+              <ThemePicker value={prefs.theme} onChange={(theme) => { update({ theme }); setThemePreview(theme) }} />
             </Group>
 
             <Group title="Sources" hint="Turn off publishers you don't want to see.">
@@ -439,7 +436,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
 
       <div className="pref-actions">
         {firstVisit ? (
-          <button type="button" className="pref-skip" disabled={saving} onClick={() => finish(DEFAULT_PREFERENCES)}>
+          <button type="button" className="pref-skip" disabled={saving} onClick={() => finish({ ...DEFAULT_PREFERENCES, theme: initial.theme })}>
             Skip for now
           </button>
         ) : (
@@ -489,7 +486,7 @@ export default function WelcomePage() {
             </button>
           </>
         ) : (
-          <PreferencesForm user={user} initial={saved ?? DEFAULT_PREFERENCES} firstVisit={saved === null} />
+          <PreferencesForm user={user} initial={saved ?? DEFAULT_PREFERENCES} firstVisit={preferenceSetupPending(profile.profile?.preferences)} />
         )}
       </div>
     </main>

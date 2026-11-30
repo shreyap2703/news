@@ -3,6 +3,7 @@ import { signUpName } from '../auth.ts'
 import AccountPage from '../components/AccountPage.tsx'
 import AccountPrivacy from '../components/AccountPrivacy.tsx'
 import ProfileInterests from '../components/ProfileInterests.tsx'
+import ProfileTheme from '../components/ProfileTheme.tsx'
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
 
@@ -40,6 +41,7 @@ export default function ProfilePage() {
               Edit in Settings
             </Link>
             <ProfileInterests profile={profile} />
+            <ProfileTheme userId={user.id} profile={profile} />
             <AccountPrivacy />
           </>
         )
