@@ -69,6 +69,26 @@ function lookUpSummary(url: string): Promise<Article | null> {
   return lookup
 }
 
+type StoryTranslation = Pick<Article, 'title' | 'context'>
+
+// Shared by every carousel, like the summaries: "language:url" -> the story's headline and summary in that language.
+const translationLookups = new Map<string, Promise<StoryTranslation>>()
+
+function lookUpTranslation(url: string, language: 'hi' | 'te'): Promise<StoryTranslation> {
+  const key = `${language}:${url}`
+  let lookup = translationLookups.get(key)
+  if (!lookup) {
+    const started = translateStory(url, language)
+    // A failed translation is asked for again the next time.
+    started.catch(() => {
+      if (translationLookups.get(key) === started) translationLookups.delete(key)
+    })
+    translationLookups.set(key, started)
+    lookup = started
+  }
+  return lookup
+}
+
 function formatPublished(value: string, language: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(language === 'en' ? undefined : language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
@@ -94,12 +114,8 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
   const chatPanelId = useId()
   const askButtonRef = useRef<HTMLButtonElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
-  const [translation, setTranslation] = useState<{
-    key: string
-    title?: string
-    context?: string
-    error?: string
-  } | null>(null)
+  // "language:url" -> the story in that language, or why it could not be translated.
+  const [translations, setTranslations] = useState<Partial<Record<string, StoryTranslation | { error: string }>>>({})
   const [translationAttempt, setTranslationAttempt] = useState(0)
   const pictureTop = usePictureOffset(card)
   const total = articles.length
@@ -113,21 +129,23 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
   const summary = article ? summaries[article.url] : undefined
   const shown = summary ?? article
   const summarizing = !snapshot && Boolean(article?.url) && summary === undefined
-  const translationKey = `${language}:${article?.url ?? ''}`
 
+  // Translate the open story, and the next one so that it is ready when the reader moves on. The server summarizes a
+  // story first if it has not yet, so this does not wait for the summary.
   useEffect(() => {
-    if (language === 'en' || !article?.url || summarizing) return
-    const controller = new AbortController()
-    translateStory(article.url, language, controller.signal).then(
-      (result) => {
-        if (!controller.signal.aborted) setTranslation({ key: translationKey, ...result })
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) setTranslation({ key: translationKey, error: errorMessage(error) })
-      },
-    )
-    return () => controller.abort()
-  }, [language, article?.url, summarizing, translationKey, translationAttempt])
+    if (language === 'en') return
+    for (const story of [article, nextArticle]) {
+      if (!story?.url) continue
+      const key = `${language}:${story.url}`
+      lookUpTranslation(story.url, language).then(
+        (result) => setTranslations((previous) => (previous[key] === result ? previous : { ...previous, [key]: result })),
+        (error: unknown) => {
+          // Only the open story reports a failure; the next one is tried again when the reader gets to it.
+          if (story === article) setTranslations((previous) => ({ ...previous, [key]: { error: errorMessage(error) } }))
+        },
+      )
+    }
+  }, [article, nextArticle, language, translationAttempt])
 
   // Summarize the open story, and the next one so that it is ready when the reader moves on.
   useEffect(() => {
@@ -147,10 +165,22 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
     setIndex((previous) => ((previous < total ? previous : 0) + offset + total) % total)
   }
   const chatOpen = chatUrl === article.url
-  const activeTranslation = language !== 'en' && translation?.key === translationKey ? translation : null
-  const translating = language !== 'en' && !summarizing && activeTranslation === null
-  const title = activeTranslation?.title ?? article.title
-  const context = activeTranslation?.context ?? shown.context
+  const translationKey = `${language}:${article.url}`
+  const translated = language === 'en' ? undefined : translations[translationKey]
+  const translation = translated && 'title' in translated ? translated : undefined
+  const translationError = translated && 'error' in translated ? translated.error : undefined
+  // Until the translation arrives, the English headline and summary are not shown.
+  const translating = language !== 'en' && translated === undefined
+  const title = translation?.title ?? article.title
+  const context = translation?.context ?? shown.context
+  const retryTranslation = () => {
+    setTranslations((previous) => {
+      const others = { ...previous }
+      delete others[translationKey]
+      return others
+    })
+    setTranslationAttempt((value) => value + 1)
+  }
   const imageUrl = shown.imageUrl && !brokenImages.has(shown.imageUrl) ? shown.imageUrl : ''
   // While the summary loads, a placeholder holds the picture's place so the layout does not jump when it arrives.
   const hasMedia = imageUrl !== '' || summarizing
@@ -185,7 +215,14 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
           {article.language && <span className="news-lang">{article.language}</span>}
           {article.published && <time dateTime={article.published}>{formatPublished(article.published, language)}</time>}
         </p>
-        <h3 className="story-title" lang={activeTranslation?.title ? language : article.language}>{title}</h3>
+        {translating ? (
+          // Holds the headline's place, so the English one is not shown first.
+          <div className="story-title story-title-placeholder" aria-hidden="true" />
+        ) : (
+          <h3 className="story-title" lang={translation ? language : article.language}>
+            {title}
+          </h3>
+        )}
         {imageUrl ? (
           <img
             className="story-image"
@@ -203,16 +240,21 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
         ) : translating ? (
           <Spinner label={t('translating')} />
         ) : (
-          // Soft hyphens let long words break across lines, so the justified summary has no wide gaps.
-          context && <p className="story-context" lang={activeTranslation?.context ? language : article.language}>{language === 'en' ? hyphenateSync(context) : context}</p>
+          // Soft hyphens let long English words break across lines, so the justified summary has no wide gaps.
+          context && (
+            <p className="story-context" lang={translation ? language : article.language}>
+              {translation ? context : hyphenateSync(context)}
+            </p>
+          )
         )}
-        {activeTranslation?.error && (
+        {translationError && (
           <p role="alert" className="field-help">
-            {t('translationFailed')} {activeTranslation.error}{' '}
-            <button type="button" className="text-link" onClick={() => { setTranslation(null); setTranslationAttempt((value) => value + 1) }}>{t('retry')}</button>
+            {t('translationFailed')} {translationError}{' '}
+            <button type="button" className="text-link" onClick={retryTranslation}>
+              {t('retry')}
+            </button>
           </p>
         )}
-        {activeTranslation?.title && <p className="field-help">{t('aiTranslated')}</p>}
         {article.url && (
           <div className="story-actions">
             <a className="story-link" href={article.url} target="_blank" rel="noopener noreferrer">

@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import Scope
 
-from .ask import answer_question, describe_error, nvidia_api_key
+from .ask import answer_in_english, answer_question, describe_error, nvidia_api_key
 from .briefing import summarize_headlines
 from .email_delivery import unsubscribe, unsubscribe_secret, verify_unsubscribe_token
 from .models import (
@@ -42,7 +42,7 @@ from .news import (
     get_trending,
 )
 from .recommendations import NoInterestsError, recommend
-from .translation import translate_story
+from .translation import translate_answer, translate_story
 
 WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 logger = logging.getLogger(__name__)
@@ -201,9 +201,18 @@ def ask_about_article(request: AskRequest) -> StreamingResponse:
         raise HTTPException(status_code=404, detail="Unknown story. Refresh the headlines, then ask again.")
     article, text = found
     try:
-        answer = answer_question(article, text, request.question, request.history)
+        if request.language == "en":
+            answer = answer_question(article, text, request.question, request.history)
+        else:
+            # The answer is written in English, then translated a few sentences at a time: the fast models translate
+            # into Hindi and Telugu more reliably than they write them.
+            english = answer_in_english(article, text, request.question, request.history)
+            answer = translate_answer(request.language, english)
     except openai.OpenAIError as exc:
         raise HTTPException(status_code=502, detail=describe_error(exc)) from exc
+    except ValueError as exc:
+        logger.warning("Ask AI translation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     # X-Accel-Buffering stops proxies such as nginx from holding the answer back until it is complete.
     return StreamingResponse(
         answer,

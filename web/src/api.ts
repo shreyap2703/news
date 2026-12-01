@@ -1,3 +1,4 @@
+import type { AppLanguage } from './language.ts'
 import type {
   Article,
   BriefingResponse,
@@ -138,6 +139,8 @@ export interface ArticleQuestion {
   question: string
   /** Earlier questions and answers about the article, oldest first. */
   history: ChatTurn[]
+  /** The reader's language: answers come in Hindi or Telugu for those, otherwise in the question's language. */
+  language: AppLanguage
 }
 
 /**
@@ -145,13 +148,13 @@ export interface ArticleQuestion {
  * of it arrives, and the promise resolves to the whole answer.
  */
 export async function askAboutArticle(
-  { url, question, history }: ArticleQuestion,
+  { url, question, history, language }: ArticleQuestion,
   onText: (answer: string) => void,
   signal?: AbortSignal,
 ): Promise<string> {
   const response = await send('/api/news/ask', {
     method: 'POST',
-    body: JSON.stringify({ url, question, history }),
+    body: JSON.stringify({ url, question, history, language }),
     signal,
   })
   let answer = ''
