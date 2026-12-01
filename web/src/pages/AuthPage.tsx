@@ -3,40 +3,66 @@ import { Link, Navigate, useLocation } from 'react-router'
 import { errorMessage } from '../api.ts'
 import { MAX_NAME_LENGTH, useAuth } from '../auth.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
+import { useLanguage, type MessageKey } from '../language.ts'
 import { logIn, resendSignUpConfirmation, signUp, supabaseSetupProblem } from '../supabase.ts'
 
 type AuthMode = 'login' | 'signup'
 
+// Errors are kept as they are and worded when shown, so they follow the language if it changes.
 type SubmitState =
   | { status: 'idle' }
   | { status: 'submitting' }
-  | { status: 'error'; message: string }
+  | { status: 'error'; error: unknown }
   | { status: 'check-email'; email: string }
 
-type ResendState = { status: 'idle' } | { status: 'sending' } | { status: 'sent' } | { status: 'error'; message: string }
+type ResendState = { status: 'idle' } | { status: 'sending' } | { status: 'sent' } | { status: 'error'; error: unknown }
 
 const MIN_PASSWORD_LENGTH = 8
 
 const TEXT = {
   login: {
-    title: 'Log in',
-    intro: 'Welcome back. Log in to your Daily Pulse account.',
-    submit: 'Log in',
-    submitting: 'Logging in...',
-    switchPrompt: "Don't have an account?",
-    switchLabel: 'Sign up',
+    title: 'login',
+    intro: 'loginIntro',
+    submit: 'login',
+    submitting: 'loggingIn',
+    switchPrompt: 'noAccount',
+    switchLabel: 'signup',
     switchTo: '/signup',
   },
   signup: {
-    title: 'Create your account',
-    intro: 'Sign up to save your Daily Pulse profile. Headlines stay free to read without an account.',
-    submit: 'Sign up',
-    submitting: 'Creating your account...',
-    switchPrompt: 'Already have an account?',
-    switchLabel: 'Log in',
+    title: 'createAccount',
+    intro: 'signupIntro',
+    submit: 'signup',
+    submitting: 'creatingAccount',
+    switchPrompt: 'haveAccount',
+    switchLabel: 'login',
     switchTo: '/login',
   },
 } as const
+
+// Supabase explains errors in English. The ones readers commonly meet are shown in the chosen language; others, and
+// problems reaching Supabase, keep Supabase's or the app's English message.
+const AUTH_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_credentials: 'invalidCredentials',
+  email_not_confirmed: 'emailNotConfirmed',
+  user_already_exists: 'userExists',
+  over_email_send_rate_limit: 'emailRateLimit',
+  over_request_rate_limit: 'requestRateLimit',
+}
+
+function authErrorText(error: unknown, t: (key: MessageKey) => string): string {
+  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : ''
+  const key = AUTH_ERRORS[code]
+  return key ? t(key) : errorMessage(error)
+}
+
+/** The browser words its messages for invalid fields in its own language, so the form gives them in the page's. */
+function invalidFieldText(input: HTMLInputElement, t: (key: MessageKey) => string): string {
+  if (input.validity.valueMissing) return t('fieldRequired')
+  if (input.validity.typeMismatch) return t('emailInvalid')
+  if (input.validity.tooShort) return t('passwordTooShort').replace('{count}', String(input.minLength))
+  return ''
+}
 
 /** The page that sent the user to log in (see ProfilePage), or the headlines. */
 function redirectTarget(state: unknown): string {
@@ -48,6 +74,7 @@ function redirectTarget(state: unknown): string {
 
 export default function AuthPage({ mode }: { mode: AuthMode }) {
   const { loading, user } = useAuth()
+  const { t } = useLanguage()
   const location = useLocation()
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -82,7 +109,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
         if (!signedIn) setSubmit({ status: 'check-email', email: trimmedEmail })
       }
     } catch (error) {
-      setSubmit({ status: 'error', message: errorMessage(error) })
+      setSubmit({ status: 'error', error })
     }
   }
 
@@ -94,48 +121,63 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
       await resendSignUpConfirmation(emailAddress)
       setResend({ status: 'sent' })
     } catch (error) {
-      setResend({ status: 'error', message: errorMessage(error) })
+      setResend({ status: 'error', error })
     }
   }
+
+  const fieldValidation = {
+    onInvalid: (event: FormEvent<HTMLInputElement>) =>
+      event.currentTarget.setCustomValidity(invalidFieldText(event.currentTarget, t)),
+    // Once the field changes, the browser checks it again.
+    onInput: (event: FormEvent<HTMLInputElement>) => event.currentTarget.setCustomValidity(''),
+  }
+  const [beforeEmail, afterEmail] = t('checkEmail').split('{email}')
 
   return (
     <main className="page">
       <section className="card" aria-labelledby="auth-title">
         <h1 id="auth-title" className="page-title">
-          {text.title}
+          {t(text.title)}
         </h1>
 
         {loading ? (
-          <Spinner label="Checking your session..." />
+          <Spinner label={t('checkingSession')} />
         ) : submit.status === 'check-email' ? (
           <>
             <Alert kind="success">
-              Check <strong>{submit.email}</strong> for a confirmation link. Open it to activate your account.
+              {beforeEmail}
+              <strong>{submit.email}</strong>
+              {afterEmail}
             </Alert>
-            <p className="caption">If the email hasn’t arrived, check your spam folder or request another link.</p>
-            {resend.status === 'sent' && <Alert kind="success">If confirmation is needed, another link has been requested.</Alert>}
-            {resend.status === 'error' && <Alert kind="error">Could not resend the confirmation: {resend.message}</Alert>}
+            <p className="caption">{t('noEmailYet')}</p>
+            {resend.status === 'sent' && <Alert kind="success">{t('linkResent')}</Alert>}
+            {resend.status === 'error' && (
+              <Alert kind="error">
+                {t('resendFailed')} {authErrorText(resend.error, t)}
+              </Alert>
+            )}
             <button type="button" className="button button-ghost button-block" disabled={resend.status === 'sending'} onClick={() => void resendConfirmation(submit.email)}>
-              {resend.status === 'sending' ? 'Sending...' : 'Resend confirmation email'}
+              {resend.status === 'sending' ? t('sending') : t('resendConfirmation')}
             </button>
             <Link to="/login" state={location.state} className="button button-block">
-              Go to log in
+              {t('goToLogin')}
             </Link>
           </>
         ) : (
           <>
-            <p className="caption">{text.intro}</p>
+            <p className="caption">{t(text.intro)}</p>
             {supabaseSetupProblem && <Alert kind="warning">{supabaseSetupProblem}</Alert>}
 
             <form onSubmit={handleSubmit}>
               <fieldset className="form" disabled={supabaseSetupProblem !== null}>
                 {mode === 'signup' && (
                   <label className="field">
-                    <span className="field-label">Full name</span>
+                    <span className="field-label">{t('fullName')}</span>
                     <input
                       type="text"
                       value={fullName}
                       onChange={(event) => setFullName(event.target.value)}
+                      {...fieldValidation}
                       autoComplete="name"
                       maxLength={MAX_NAME_LENGTH}
                       required
@@ -143,43 +185,45 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
                   </label>
                 )}
                 <label className="field">
-                  <span className="field-label">Email</span>
+                  <span className="field-label">{t('email')}</span>
                   <input
                     type="email"
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
+                    {...fieldValidation}
                     autoComplete="email"
                     spellCheck={false}
                     required
                   />
                 </label>
                 <label className="field">
-                  <span className="field-label">Password</span>
+                  <span className="field-label">{t('password')}</span>
                   <input
                     type="password"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
+                    {...fieldValidation}
                     autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                     minLength={mode === 'signup' ? MIN_PASSWORD_LENGTH : undefined}
                     required
                   />
                   {mode === 'signup' && (
-                    <span className="field-help">At least {MIN_PASSWORD_LENGTH} characters.</span>
+                    <span className="field-help">{t('passwordHint').replace('{count}', String(MIN_PASSWORD_LENGTH))}</span>
                   )}
                 </label>
 
-                {submit.status === 'error' && <Alert kind="error">{submit.message}</Alert>}
+                {submit.status === 'error' && <Alert kind="error">{authErrorText(submit.error, t)}</Alert>}
 
                 <button type="submit" className="button button-block" disabled={submitting}>
-                  {submitting ? text.submitting : text.submit}
+                  {submitting ? t(text.submitting) : t(text.submit)}
                 </button>
               </fieldset>
             </form>
 
             <p className="auth-switch">
-              {text.switchPrompt}{' '}
+              {t(text.switchPrompt)}{' '}
               <Link to={text.switchTo} state={location.state} className="text-link">
-                {text.switchLabel}
+                {t(text.switchLabel)}
               </Link>
             </p>
           </>

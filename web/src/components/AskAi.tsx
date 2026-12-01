@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react'
 import Markdown from 'react-markdown'
 import { askAboutArticle, errorMessage } from '../api.ts'
+import { useLanguage, type MessageKey } from '../language.ts'
 import type { Article, ChatTurn } from '../types.ts'
 
-const SUGGESTED_QUESTIONS = ['Summarize this article in three points', 'What are the key facts?', 'Why does this story matter?']
+// Asked in the reader's language, so the answers come in it too.
+const SUGGESTED_QUESTIONS: MessageKey[] = ['askAiSuggestSummary', 'askAiSuggestFacts', 'askAiSuggestWhy']
 // The API accepts questions of up to 1,000 characters.
 const MAX_QUESTION_LENGTH = 1000
 // Earlier questions and answers sent with each question, so that follow-up questions make sense.
@@ -58,6 +60,7 @@ interface AskAiButtonProps {
 
 /** The Ask AI button, with a tooltip beside it that explains it on hover or keyboard focus. */
 export function AskAiButton({ expanded, panelId, onToggle, ref }: AskAiButtonProps) {
+  const { t } = useLanguage()
   const tooltipId = useId()
   return (
     <span className="ask-ai">
@@ -71,20 +74,21 @@ export function AskAiButton({ expanded, panelId, onToggle, ref }: AskAiButtonPro
         onClick={onToggle}
       >
         <SparkleIcon />
-        Ask AI
+        {t('askAi')}
       </button>
       <span role="tooltip" id={tooltipId} className="ask-ai-tooltip">
-        Ask any question related to this article
+        {t('askAiTooltip')}
       </span>
     </span>
   )
 }
 
 function ChatBubble({ message }: { message: ChatMessage }) {
+  const { t } = useLanguage()
   if (message.role === 'user') {
     return (
       <div className="ask-ai-message ask-ai-question">
-        <span className="ask-ai-sr">You asked: </span>
+        <span className="ask-ai-sr">{t('askAiYouAsked')} </span>
         {message.content}
       </div>
     )
@@ -100,13 +104,13 @@ function ChatBubble({ message }: { message: ChatMessage }) {
           <span />
           <span />
         </span>
-        Reading the article…
+        {t('askAiReading')}
       </div>
     )
   }
   return (
     <div className="ask-ai-message ask-ai-answer">
-      <span className="ask-ai-sr">Ask AI answered: </span>
+      <span className="ask-ai-sr">{t('askAiAnswered')} </span>
       {message.content && (
         <div className="markdown">
           {/* Links and images are dropped: text in an article could lead the model to add misleading ones. */}
@@ -116,7 +120,7 @@ function ChatBubble({ message }: { message: ChatMessage }) {
         </div>
       )}
       {message.status === 'stopped' && (
-        <p className="ask-ai-stopped">{message.content ? 'Stopped' : 'You stopped this answer.'}</p>
+        <p className="ask-ai-stopped">{message.content ? t('askAiStopped') : t('askAiYouStopped')}</p>
       )}
     </div>
   )
@@ -130,6 +134,7 @@ interface AskAiPanelProps {
 
 /** The conversation with Ask AI about one article. Answers appear as the model writes them. */
 export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
+  const { language, t } = useLanguage()
   const [messages, setMessages] = useState<ChatMessage[]>(() => conversations.get(article.url) ?? [])
   const [draft, setDraft] = useState('')
   const headingId = useId()
@@ -174,7 +179,7 @@ export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
       setMessages((previous) => [...previous.slice(0, -1), { ...previous[previous.length - 1], ...changes }])
     try {
       const answer = await askAboutArticle(
-        { url: article.url, question: text, history },
+        { url: article.url, question: text, history, language },
         (soFar) => updateAnswer({ content: soFar }),
         controller.signal,
       )
@@ -212,9 +217,9 @@ export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
       <header className="ask-ai-header">
         <h4 id={headingId} className="ask-ai-title">
           <SparkleIcon />
-          Ask AI about this article
+          {t('askAiTitle')}
         </h4>
-        <button type="button" className="ask-ai-close" aria-label="Close Ask AI" onClick={onClose}>
+        <button type="button" className="ask-ai-close" aria-label={t('askAiClose')} onClick={onClose}>
           <span aria-hidden="true">×</span>
         </button>
       </header>
@@ -223,7 +228,7 @@ export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
         ref={logRef}
         className="ask-ai-log"
         role="log"
-        aria-label="Conversation with Ask AI"
+        aria-label={t('askAiConversation')}
         aria-busy={answering}
         onScroll={(event) => {
           const log = event.currentTarget
@@ -232,11 +237,11 @@ export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
       >
         {messages.length === 0 ? (
           <div className="ask-ai-empty">
-            <p>Ask anything about this story. Answers come from the article's own text.</p>
+            <p>{t('askAiIntro')}</p>
             <div className="ask-ai-suggestions">
-              {SUGGESTED_QUESTIONS.map((question) => (
-                <button key={question} type="button" className="ask-ai-suggestion" onClick={() => void ask(question)}>
-                  {question}
+              {SUGGESTED_QUESTIONS.map((key) => (
+                <button key={key} type="button" className="ask-ai-suggestion" onClick={() => void ask(t(key))}>
+                  {t(key)}
                 </button>
               ))}
             </div>
@@ -252,19 +257,19 @@ export function AskAiPanel({ id, article, onClose }: AskAiPanelProps) {
           className="ask-ai-input"
           rows={1}
           maxLength={MAX_QUESTION_LENGTH}
-          placeholder="Ask a question about this article…"
-          aria-label="Your question about this article"
+          placeholder={t('askAiPlaceholder')}
+          aria-label={t('askAiInputLabel')}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={handleKeyDown}
         />
         {answering ? (
           <button type="button" className="button button-small ask-ai-send" onClick={() => controllerRef.current?.abort()}>
-            Stop
+            {t('askAiStop')}
           </button>
         ) : (
           <button type="submit" className="button button-small ask-ai-send" disabled={!draft.trim()}>
-            Ask
+            {t('askAiSend')}
           </button>
         )}
       </form>

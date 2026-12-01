@@ -51,6 +51,7 @@ sends it only the interests it needs (sections, followed topics, city, and what 
 │   ├── summarizer.py             Text clean-up and the multi-source story summarizer
 │   ├── recommendations.py        The For you feed: a reader's sections, followed topics, and city combined into one list
 │   ├── ask.py                    Ask AI: answers questions about an article with an NVIDIA model
+│   ├── translation.py            Hindi and Telugu translations of stories and Ask AI answers, with an NVIDIA model
 │   ├── briefing.py               Optional OpenAI briefing
 │   ├── models.py                 Request/response schemas (camelCase JSON)
 │   └── fallback_headlines.json   Backup headlines used when the live feed is unavailable
@@ -216,13 +217,17 @@ Optional settings, also read from the environment:
 | Variable          | Default                                 | Purpose |
 | ----------------- | --------------------------------------- | ------- |
 | `NVIDIA_MODEL`    | `nvidia/nemotron-3.5-lightning-30b-a3b` | Another chat model from the catalog, for example `nvidia/nemotron-3-ultra-550b-a55b` (larger and slower). |
-| `NVIDIA_TRANSLATION_MODEL` | `minimaxai/minimax-m3.1-flash` | Model used for headline and summary translation. |
+| `NVIDIA_TRANSLATION_MODEL` | `nvidia/nemotron-3.5-bolt-e4b` | Model that translates headlines, summaries, and Ask AI's answers into Hindi and Telugu. |
 | `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1`   | A self-hosted NVIDIA NIM, or another OpenAI-compatible server. |
 
-The language selector supports English, Hindi, and Telugu on the main news screen. For Hindi and Telugu, the server
-sends the displayed headline and summary to NVIDIA for translation. This needs the same API key, can take time, and
-may be inaccurate. The original publisher's article remains in its original language. A translation error is shown
-with a retry button; a story that is no longer in the server's news cache needs a headlines refresh.
+The language selector supports English, Hindi, and Telugu on the main news screen, the **For you** page, and the log
+in and sign-up pages. The app's own text is translated in `web/src/language.ts`. For Hindi and Telugu, the server
+translates each story's headline and summary with the NVIDIA API (the same key), which takes a few seconds a story: a
+placeholder holds the headline's place until then, so the English headline is not shown first. The next story is
+translated in advance, and translations are kept, so moving between stories and back to a language is usually
+instant. Machine translation can be inaccurate, and the original publisher's article remains in its original language.
+A translation error is shown with a retry button; a story that is no longer in the server's news cache needs a
+headlines refresh.
 
 How it answers:
 
@@ -235,6 +240,9 @@ How it answers:
   headline and description, and says so when they do not answer the question.
 - Only stories listed by `/api/news` or `/api/recommendations` can be asked about, so the endpoint cannot be used to
   fetch arbitrary pages. Answers are shown without links or images.
+- In Hindi and Telugu, Ask AI's buttons, suggested questions, and answers are in that language. The model writes the
+  answer in English, which it writes most reliably, and the translation model translates it a few sentences at a
+  time, side by side, so the answer starts a second or two later than in English.
 - Each story keeps its conversation until the page is reloaded, so moving to another story and back keeps it.
 
 ## Run it (production build)
@@ -274,9 +282,9 @@ Interactive documentation is available at http://localhost:8000/docs while the A
 | GET    | `/api/news`       | Headlines for a section. Query: `category` (required), `hours` (1–720, default 24), `limit` (1–50, default 30), `q` (optional search term that replaces the section's default topic), `refresh` (`true` clears the cache). Returns `{category, hours, articles, usingFallback}`. |
 | GET    | `/api/trending` | Stories combined across sections. Query: `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Each article includes its section as `category`. |
 | GET    | `/api/news/summary` | One story with a two- or three-sentence summary built from several outlets' coverage (see [Story summaries and images](#story-summaries-and-images)). Query: `url` (an article `url` from a recent `/api/news` or `/api/recommendations` response; other URLs get a 404). Returns the article, with the summary in `context`. |
-| POST   | `/api/news/translate` | Translate a recently listed story's headline and summary. Body `{"url", "language"}`, where language is `hi` or `te`. Requires `NVIDIA_API_KEY`; unlisted stories return 404. |
+| POST   | `/api/news/translate` | Translate a recently listed story's headline and summary (summarizing the story first if needed). Body `{"url", "language"}`, where language is `hi` or `te`. Returns `{title, context}`. Requires `NVIDIA_API_KEY`; unlisted stories return 404. |
 | GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; only the part before a comma is searched), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
-| POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, and `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
+| POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history", "language"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`, and `language` is `en` (the default: answers in the language of the question), `hi`, or `te`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
 | POST   | `/api/briefing`   | Body `{"category", "hours", "limit", "apiKey"}`. Summarizes up to 20 current headlines with `gpt-4.1-mini` using the caller's own key and returns `{"briefing": "<markdown>"}`. |
 
 Accounts do not use this API; the browser calls Supabase directly.
@@ -392,8 +400,10 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
   not the full articles, so open the source links and verify important claims. The OpenAI API key is sent only with
   the briefing request and is never stored by this app.
 - Ask AI sends your question, the earlier questions and answers about that story, and the article's text to the NVIDIA
-  API (or the server in `NVIDIA_BASE_URL`); keys from build.nvidia.com fall under NVIDIA's API trial terms. AI
-  answers can be wrong, so check important facts in the original article.
+  API (or the server in `NVIDIA_BASE_URL`), and in Hindi and Telugu its answer too, for translating. Story
+  translations send the headline and summary. Keys from build.nvidia.com fall under NVIDIA's API trial terms, which
+  limit how many requests a minute they allow. AI answers can be wrong, so check important facts in the original
+  article.
 - Supabase Auth stores account passwords (hashed) and issues the session, which the browser keeps in local storage.
   Profiles live in the Supabase `profiles` table, and Row Level Security limits each user to their own row.
 - This project runs locally. Public hosting requires deploying it to a hosting provider and configuring any required
