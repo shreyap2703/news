@@ -1,9 +1,10 @@
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Link, NavLink, matchPath, useLocation, useNavigate } from 'react-router'
 import { displayName, useAuth } from '../auth.ts'
 import { BRIEFING_SETTINGS_ID, useBriefingMenu } from '../briefingMenu.ts'
 import { searchFrom } from '../filters.ts'
 import { useLanguage } from '../language.ts'
+import NavLanguage from './NavLanguage.tsx'
 import NavTheme from './NavTheme.tsx'
 import ProfileMenu from './ProfileMenu.tsx'
 
@@ -12,7 +13,7 @@ const PAGES_WITHOUT_SEARCH = ['/login', '/signup']
 
 export default function NavBar() {
   const { loading, user, profile } = useAuth()
-  const { language, setLanguage, t } = useLanguage()
+  const { t } = useLanguage()
   const location = useLocation()
   const { pathname } = location
   const navigate = useNavigate()
@@ -28,6 +29,7 @@ export default function NavBar() {
   const [searchValue, setSearchValue] = useState(() => searchFrom(location.state))
   const [searchPage, setSearchPage] = useState(pathname)
   const [scrolled, setScrolled] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
 
   // The box shows the search on screen: it empties when another page opens, and shows the search that brought the
   // reader to the headlines page from another page.
@@ -48,6 +50,19 @@ export default function NavBar() {
     window.addEventListener('news-search-cleared', clearSearch)
     return () => window.removeEventListener('news-search-cleared', clearSearch)
   }, [])
+
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || menuOpen) return
+      const target = event.target
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="dialog"], dialog')) return
+      if (!searchRef.current || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return
+      event.preventDefault()
+      searchRef.current.focus()
+    }
+    document.addEventListener('keydown', focusSearch)
+    return () => document.removeEventListener('keydown', focusSearch)
+  }, [menuOpen])
 
   const handleSearch = () => {
     const trimmed = searchValue.trim()
@@ -94,7 +109,7 @@ export default function NavBar() {
 
       <div className="navbar-actions">
         {showSearch && (
-          <div className="navbar-search" role="search">
+          <form className="navbar-search" role="search" onSubmit={(event) => { event.preventDefault(); handleSearch() }}>
             {showMenuButton && (
               <button
                 ref={menuButtonRef}
@@ -110,40 +125,27 @@ export default function NavBar() {
                 <span aria-hidden="true" />
               </button>
             )}
-            <input
-              type="text"
-              value={searchValue}
-              onChange={(event) => setSearchValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') handleSearch()
-              }}
-              placeholder={t('searchTopics')}
-              aria-label={t('searchNews')}
-            />
-            <button type="button" className="button button-small" onClick={handleSearch}>
-              {t('search')}
-            </button>
-          </div>
+            <div className="navbar-search-field">
+              <svg className="navbar-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m15.5 15.5 4.5 4.5" />
+              </svg>
+              <input
+                ref={searchRef}
+                type="search"
+                enterKeyHint="search"
+                value={searchValue}
+                onChange={(event) => setSearchValue(event.target.value)}
+                placeholder={t('search')}
+                aria-label={t('searchNews')}
+              />
+            </div>
+          </form>
         )}
 
         {/* Nothing is shown while the saved session is restored, so the buttons do not flicker. */}
         <div className="navbar-account">
-          <label className="navbar-language">
-            <span aria-hidden="true">🌐</span>
-            <span className="navbar-language-code" aria-hidden="true">{language.toUpperCase()}</span>
-            <select
-              aria-label={t('language')}
-              value={language}
-              onChange={(event) => {
-                const value = event.target.value
-                if (value === 'en' || value === 'hi' || value === 'te') setLanguage(value)
-              }}
-            >
-              <option value="en">English</option>
-              <option value="hi">हिन्दी</option>
-              <option value="te">తెలుగు</option>
-            </select>
-          </label>
+          <NavLanguage />
           <NavTheme />
           {!loading && (
             user ? (

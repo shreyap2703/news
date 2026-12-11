@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlsplit
 
 from .models import Article, RecommendationReason, RecommendedArticle
 from .news import CATEGORIES, CATEGORIES_BY_ID, NewsCategory, get_news, same_story, source_key
@@ -54,6 +55,38 @@ _MUTED_RULES = {
 }
 
 
+@dataclass(frozen=True)
+class _OtherPlace:
+    """Another place with the same name as a city readers follow, so its stories can be told apart."""
+
+    # Words in the reader's saved city ("Hyderabad, Sindh") that mean they follow this other place.
+    region: re.Pattern[str]
+    # Words in a headline that place a story there; mentioning the country alone does not, as Indian news often does.
+    mentions: re.Pattern[str]
+    # Publishers based there (compared with source_key).
+    sources: frozenset[str]
+    # The country's web domain, such as ".pk".
+    domain: str
+
+
+_PAKISTAN_SOURCES = frozenset(
+    source_key(source)
+    for source in (
+        "Dawn", "Dawn ePaper", "The Express Tribune", "Express Tribune", "Geo News", "Geo TV", "ARY News",
+        "The News International", "Business Recorder", "Pakistan Today", "Samaa", "Samaa TV", "Daily Times",
+        "The Nation", "Associated Press of Pakistan", "Dunya News",
+    )
+)
+_OTHER_PLACES = {
+    "hyderabad": _OtherPlace(
+        region=re.compile(r"\b(?:sindh|pakistan)\b", re.IGNORECASE),
+        mentions=re.compile(r"\b(?:sindh\w*|karachi|kotri|jamshoro|latifabad|qasimabad|hyderabad,\s*pakistan)\b", re.IGNORECASE),
+        sources=_PAKISTAN_SOURCES,
+        domain=".pk",
+    ),
+}
+
+
 class NoInterestsError(ValueError):
     """Raised when the reader has no section, topic, or city to recommend from."""
 
@@ -63,6 +96,8 @@ class _Interest:
     reason: RecommendationReason
     category: NewsCategory
     search: Optional[str] = None
+    # For a city, the other place with the same name whose stories are left out.
+    other_place: Optional[_OtherPlace] = None
 
 
 @dataclass(frozen=True)
@@ -75,7 +110,7 @@ class _Reading:
 def recommend(
     sections: Sequence[str],
     topics: Sequence[str],
-    city: str,
+    cities: Sequence[str],
     muted: Sequence[str],
     hidden_sources: Sequence[str],
     hours: int,
@@ -87,7 +122,7 @@ def recommend(
     fills the feed. Stories from hidden publishers or about muted topics are left out, and a story is shown once even
     when several interests (or several outlets' copies of it) bring it in.
     """
-    interests = _interests(sections, topics, city)
+    interests = _interests(sections, topics, cities)
     if not interests:
         raise NoInterestsError("Choose at least one section, topic, or city to get recommendations.")
     readings = list(_interest_pool.map(lambda interest: _read(interest, hours, limit), interests))
@@ -122,9 +157,9 @@ def recommend(
     return chosen, used_backup
 
 
-def _interests(sections: Sequence[str], topics: Sequence[str], city: str) -> list[_Interest]:
+def _interests(sections: Sequence[str], topics: Sequence[str], cities: Sequence[str]) -> list[_Interest]:
     """Followed topics first (the welcome page promises their stories are shown first), then the sections in the order
-    the reader picked them, then local news for the city."""
+    the reader picked them, then local news for each city."""
     interests = [
         _Interest(RecommendationReason(kind="topic", label=topic), SEARCH_SECTION, topic) for topic in _unique(topics)
     ]
@@ -134,9 +169,17 @@ def _interests(sections: Sequence[str], topics: Sequence[str], city: str) -> lis
             reason = RecommendationReason(kind="section", label=category.label, section_id=category.id)
             interests.append(_Interest(reason, category))
     # "Hyderabad, Telangana" is searched as "Hyderabad": local reports rarely name the state as well.
-    place = " ".join(city.split(",")[0].split())
-    if place:
-        interests.append(_Interest(RecommendationReason(kind="city", label=place), SEARCH_SECTION, place))
+    seen: set[str] = set()
+    for city in cities:
+        place = " ".join(city.split(",")[0].split())
+        if not place or place.casefold() in seen:
+            continue
+        seen.add(place.casefold())
+        other = _OTHER_PLACES.get(place.casefold())
+        if other is not None and other.region.search(city):
+            other = None
+        reason = RecommendationReason(kind="city", label=place)
+        interests.append(_Interest(reason, SEARCH_SECTION, place, other_place=other))
     return interests
 
 
@@ -165,12 +208,28 @@ def _read(interest: _Interest, hours: int, limit: int) -> _Reading:
         # A search that finds nothing live does not contribute unrelated backup headlines.
         if result.using_fallback:
             return _Reading([])
-        articles = [article for article in result.articles if not check or _mentions(article, interest.search)]
+        articles = [
+            article for article in result.articles
+            if (not check or _mentions(article, interest.search)) and not _is_elsewhere(article, interest.other_place)
+        ]
         return _Reading(articles[:limit])
     except Exception:
         # One interest that fails should not cost the reader the others.
         logger.exception("Could not read the stories for %r", interest.reason.label)
         return _Reading([])
+
+
+def _is_elsewhere(article: Article, other: Optional[_OtherPlace]) -> bool:
+    """Whether a story found by a city's search is about the other place with the same name."""
+    if other is None:
+        return False
+    publisher = re.sub(r"\s+on\s+msn$", "", article.source.strip(), flags=re.IGNORECASE)
+    host = urlsplit(article.url).hostname or ""
+    return (
+        source_key(publisher) in other.sources
+        or host.endswith(other.domain)
+        or bool(other.mentions.search(article.title))
+    )
 
 
 def _needs_mention_check(term: str) -> bool:

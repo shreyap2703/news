@@ -72,7 +72,7 @@ class DuplicateStoryTests(unittest.TestCase):
         first = article("Delhi metro opens new airport express rail line", "https://example.com/1", source="Hidden")
         second = article("New Delhi airport express metro rail line opens", "https://example.com/2", source="Visible")
         with patch.object(news, "fetch_news_articles", return_value=[first, second]):
-            stories, _ = recommend(["india"], [], "", [], ["Hidden"], 24, 10)
+            stories, _ = recommend(["india"], [], [], [], ["Hidden"], 24, 10)
         self.assertEqual([story.source for story in stories], ["Visible"])
 
 

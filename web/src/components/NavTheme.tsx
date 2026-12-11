@@ -64,11 +64,11 @@ export default function NavTheme() {
         <span aria-hidden="true">{theme === 'dark' ? '🌙' : theme === 'light' ? '☀️' : '💻'}</span>
       </button>
       {open && (
-        <div className="navbar-theme-panel" id={menuId}>
-          <fieldset className="navbar-theme-options" aria-busy={saving}>
+        <div className="navbar-choice-panel" id={menuId}>
+          <fieldset className="navbar-choice-options" aria-busy={saving}>
             <legend>{t('theme')} <span aria-hidden="true">✨</span></legend>
             {options.map((option) => (
-              <label className="navbar-theme-option" key={option.value}>
+              <label className="navbar-choice-option" key={option.value}>
                 <input
                   type="radio"
                   name={menuId}
@@ -76,9 +76,9 @@ export default function NavTheme() {
                   checked={theme === option.value}
                   onChange={() => void selectTheme(option.value)}
                 />
-                <span className="navbar-theme-icon" aria-hidden="true">{option.icon}</span>
-                <span className="navbar-theme-text"><strong>{option.label}</strong><small>{option.hint}</small></span>
-                <span className="navbar-theme-check" aria-hidden="true">✓</span>
+                <span className="navbar-choice-icon" aria-hidden="true">{option.icon}</span>
+                <span className="navbar-choice-text"><strong>{option.label}</strong><small>{option.hint}</small></span>
+                <span className="navbar-choice-check" aria-hidden="true">✓</span>
               </label>
             ))}
           </fieldset>

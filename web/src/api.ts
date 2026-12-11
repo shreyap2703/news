@@ -84,6 +84,10 @@ export function fetchStorySummary(url: string, signal?: AbortSignal): Promise<Ar
   return request<Article>(`/api/news/summary?${new URLSearchParams({ url })}`, { signal })
 }
 
+export function fetchStoryTimeline(url: string, signal?: AbortSignal): Promise<Article[]> {
+  return request<Article[]>(`/api/news/timeline?${new URLSearchParams({ url })}`, { signal })
+}
+
 export function translateStory(url: string, language: 'hi' | 'te', signal?: AbortSignal): Promise<Pick<Article, 'title' | 'context'>> {
   return request('/api/news/translate', {
     method: 'POST',
@@ -97,7 +101,7 @@ export interface RecommendationsQuery {
   /** Section ids, in the order the reader picked them. */
   sections: string[]
   topics: string[]
-  city: string
+  cities: string[]
   mutedTopics: string[]
   hiddenSources: string[]
   hours: number
@@ -108,13 +112,13 @@ export interface RecommendationsQuery {
 
 /** Returns one feed combining the reader's sections, followed topics, and city, each story with its reason. */
 export function fetchRecommendations(
-  { sections, topics, city, mutedTopics, hiddenSources, hours, limit, refresh = false }: RecommendationsQuery,
+  { sections, topics, cities, mutedTopics, hiddenSources, hours, limit, refresh = false }: RecommendationsQuery,
   signal?: AbortSignal,
 ): Promise<RecommendationsResponse> {
   const params = new URLSearchParams({ hours: String(hours), limit: String(limit) })
   for (const section of sections) params.append('section', section)
   for (const topic of topics) params.append('topic', topic)
-  if (city.trim()) params.set('city', city.trim())
+  for (const city of cities) if (city.trim()) params.append('city', city.trim())
   for (const topic of mutedTopics) params.append('mute', topic)
   for (const source of hiddenSources) params.append('hideSource', source)
   if (refresh) params.set('refresh', 'true')

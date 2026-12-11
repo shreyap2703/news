@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { errorMessage, fetchRecommendations } from '../api.ts'
 import AccountPage from '../components/AccountPage.tsx'
+import AudioBriefing from '../components/AudioBriefing.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
 import { hasInterests, parsePreferences, type Preferences } from '../preferences.ts'
 import type { RecommendationsResponse } from '../types.ts'
@@ -55,7 +56,7 @@ function Preview({ preferences }: { preferences: Preferences }) {
     fetchRecommendations({
       sections: preferences.sections,
       topics: preferences.followTopics,
-      city: preferences.city,
+      cities: preferences.cities,
       mutedTopics: preferences.mutedTopics,
       hiddenSources: preferences.hiddenSources,
       hours: 24,
@@ -82,14 +83,17 @@ function Preview({ preferences }: { preferences: Preferences }) {
       {state.data.articles.length === 0 ? (
         <Alert kind="warning">No stories matched your interests in the last 24 hours. Try changing your interests.</Alert>
       ) : (
-        <ol className="briefing-preview-list">
-          {state.data.articles.map((article) => (
-            <li key={article.url}>
-              <a className="text-link" href={article.url} target="_blank" rel="noopener noreferrer">{article.title} ↗</a>
-              <span className="field-help">{article.source} · {article.reason.label}</span>
-            </li>
-          ))}
-        </ol>
+        <>
+          <AudioBriefing articles={state.data.articles} />
+          <ol className="briefing-preview-list">
+            {state.data.articles.map((article) => (
+              <li key={article.url}>
+                <a className="text-link" href={article.url} target="_blank" rel="noopener noreferrer">{article.title} ↗</a>
+                <span className="field-help">{article.source} · {article.reason.label}</span>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
     </>
   )

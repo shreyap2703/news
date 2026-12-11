@@ -39,6 +39,7 @@ from .news import (
     get_article_for_questions,
     get_news,
     get_story_summary,
+    get_story_timeline,
     get_trending,
 )
 from .recommendations import NoInterestsError, recommend
@@ -133,6 +134,16 @@ def read_story_summary(
     return article
 
 
+@app.get("/api/news/timeline")
+def read_story_timeline(
+    url: Annotated[str, Query(description="Article URL from a recent news feed.")],
+) -> list[Article]:
+    reports = get_story_timeline(url)
+    if reports is None:
+        raise HTTPException(status_code=404, detail="This story is no longer available. Refresh the headlines.")
+    return reports
+
+
 @app.post("/api/news/translate")
 def translate_news(request: TranslationRequest) -> TranslationResponse:
     if not nvidia_api_key():
@@ -159,7 +170,8 @@ def read_recommendations(
         list[InterestText] | None, Query(max_length=20, description="Topics the reader follows; their stories come first.")
     ] = None,
     city: Annotated[
-        str | None, Query(max_length=100, description='City or state for local news, for example "Hyderabad, Telangana".')
+        list[InterestText] | None,
+        Query(max_length=10, description='Cities or states for local news, for example "Hyderabad, Telangana".'),
     ] = None,
     mute: Annotated[
         list[InterestText] | None, Query(max_length=20, description='Topics to leave out, for example "Crime" or "Live blogs".')
@@ -171,12 +183,12 @@ def read_recommendations(
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum number of stories.")] = 30,
     refresh: Annotated[bool, Query(description="Clear cached headlines and publisher feeds, then fetch again.")] = False,
 ) -> RecommendationsResponse:
-    """Return one feed combining the reader's sections, followed topics, and city, each story with its reason."""
+    """Return one feed combining the reader's sections, followed topics, and cities, each story with its reason."""
     if refresh:
         clear_cache()
     try:
         articles, using_fallback = recommend(
-            section or [], topic or [], city or "", mute or [], hide_source or [], hours, limit
+            section or [], topic or [], city or [], mute or [], hide_source or [], hours, limit
         )
     except NoInterestsError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

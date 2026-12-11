@@ -57,6 +57,30 @@ export type Database = {
         }
         Relationships: []
       }
+      story_feedback: {
+        Row: {
+          user_id: string
+          url: string
+          title: string
+          sentiment: 'more' | 'less'
+          updated_at: string
+        }
+        Insert: {
+          user_id: string
+          url: string
+          title: string
+          sentiment: 'more' | 'less'
+          updated_at?: string
+        }
+        Update: {
+          user_id?: string
+          url?: string
+          title?: string
+          sentiment?: 'more' | 'less'
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: { [_ in never]: never }
     Functions: {

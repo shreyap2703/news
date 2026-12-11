@@ -6,6 +6,7 @@ import { useBriefingSettingsMenu } from '../briefingMenu.ts'
 import Sidebar from '../components/Sidebar.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
 import StoryCarousel from '../components/StoryCarousel.tsx'
+import StoryFeedbackActions from '../components/StoryFeedbackActions.tsx'
 import { loadFilters, saveFilters, searchFrom } from '../filters.ts'
 import { categoryLabel, useLanguage } from '../language.ts'
 import { orderSections, parsePreferences } from '../preferences.ts'
@@ -186,7 +187,8 @@ export default function NewsPage() {
             ) : (
               <>
                 <h2 className="section-title">{sectionTitle}</h2>
-                <StoryCarousel key={`${news.data.category.id}-${news.data.hours}`} articles={news.data.articles} />
+                <StoryCarousel key={`${news.data.category.id}-${news.data.hours}`} articles={news.data.articles}
+                  renderActions={(article) => <StoryFeedbackActions article={article} />} />
               </>
             )}
           </section>

@@ -4,6 +4,7 @@ import type { Article } from './types.ts'
 
 export type Profile = Database['public']['Tables']['profiles']['Row']
 export type SavedStory = Database['public']['Tables']['saved_stories']['Row']
+export type StoryFeedback = Database['public']['Tables']['story_feedback']['Row']
 
 const PROFILE_COLUMNS = 'id, full_name, preferences, created_at, updated_at'
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL?.trim() ?? ''
@@ -205,4 +206,32 @@ export async function removeSavedStory(userId: string, url: string): Promise<voi
   const supabase = await getSupabase()
   const { error } = await supabase.from('saved_stories').delete().eq('user_id', userId).eq('url', url)
   if (error) throw savedStoriesError(error)
+}
+
+export async function fetchStoryFeedback(userId: string): Promise<StoryFeedback[]> {
+  const supabase = await getSupabase()
+  const { data, error } = await supabase.from('story_feedback')
+    .select('user_id, url, title, sentiment, updated_at').eq('user_id', userId)
+    .order('updated_at', { ascending: false }).limit(200)
+  if (error) {
+    if (error.code === 'PGRST205' || error.code === '42P01') {
+      throw new Error('Recommendation feedback is not set up yet. Run the story feedback migration in Supabase (see the README).')
+    }
+    throw new Error(`Could not load recommendation feedback: ${error.message}`)
+  }
+  return data
+}
+
+export async function saveStoryFeedback(userId: string, article: Article, sentiment: StoryFeedback['sentiment'] | null): Promise<void> {
+  const supabase = await getSupabase()
+  if (sentiment === null) {
+    const { error } = await supabase.from('story_feedback').delete().eq('user_id', userId).eq('url', article.url)
+    if (error) throw new Error(`Could not remove feedback: ${error.message}`)
+  } else {
+    if (!isHttpUrl(article.url)) throw new Error('This story does not have a valid article link.')
+    const { error } = await supabase.from('story_feedback').upsert({
+      user_id: userId, url: article.url, title: article.title.slice(0, 500), sentiment, updated_at: new Date().toISOString(),
+    }, { onConflict: 'user_id,url' })
+    if (error) throw new Error(`Could not save feedback: ${error.message}`)
+  }
 }
