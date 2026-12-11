@@ -22,6 +22,7 @@ import {
   type FeedView,
   type Focus,
 } from '../interestFocus.ts'
+import { categoryLabel, useLanguage, type MessageKey } from '../language.ts'
 import {
   DEFAULT_PREFERENCES,
   MAX_CITIES,
@@ -43,6 +44,25 @@ import NearMePage from './NearMePage.tsx'
 const RETURN_HERE = { from: '/recommendations' }
 const TOPIC_ICON = '⭐'
 const CITY_ICON = '📍'
+const REASON_TEXT: Record<RecommendationReason['kind'], MessageKey> = {
+  topic: 'reasonTopic',
+  city: 'reasonCity',
+  section: 'reasonSection',
+}
+// The topics the welcome page offers to mute (MUTE_OPTIONS in preferences.ts). Publishers keep their own names.
+const MUTED_TOPIC_TEXT: Partial<Record<string, MessageKey>> = {
+  'Celebrity gossip': 'muteCelebrity',
+  Crime: 'muteCrime',
+  Crypto: 'muteCrypto',
+  Elections: 'muteElections',
+  'Live blogs': 'muteLiveBlogs',
+  'Opinion pieces': 'muteOpinion',
+}
+
+/** Puts `value` in place of `{name}` in a translated message. */
+function fill(message: string, name: string, value: string): string {
+  return message.replace(`{${name}}`, () => value)
+}
 
 function reasonIcon(reason: RecommendationReason): string {
   if (reason.kind === 'topic') return TOPIC_ICON
@@ -50,19 +70,16 @@ function reasonIcon(reason: RecommendationReason): string {
   return SECTION_ICONS[reason.sectionId] ?? '📰'
 }
 
-function reasonText(reason: RecommendationReason): string {
-  if (reason.kind === 'topic') return `Related to ${reason.label}`
-  if (reason.kind === 'city') return `Near you: local news from ${reason.label}`
-  return `From ${reason.label}, one of your sections`
-}
-
 function ReasonTag({ reason }: { reason: RecommendationReason }) {
+  const { language, t } = useLanguage()
+  const label = reason.kind === 'section' ? categoryLabel(language, reason.sectionId, reason.label) : reason.label
+  const text = fill(t(REASON_TEXT[reason.kind]), 'label', label)
   return (
-    <span className="news-reason" title={reasonText(reason)}>
+    <span className="news-reason" title={text}>
       <span aria-hidden="true">
-        {reasonIcon(reason)} {reason.label}
+        {reasonIcon(reason)} {label}
       </span>
-      <span className="visually-hidden">{reasonText(reason)}</span>
+      <span className="visually-hidden">{text}</span>
     </span>
   )
 }
@@ -88,23 +105,21 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
  */
 export default function RecommendationsPage() {
   const { loading, user, profile, reloadProfile } = useAuth()
+  const { t } = useLanguage()
   const savedPreferences = profile.status === 'ready' ? profile.profile?.preferences : undefined
   const preferences = useMemo(() => parsePreferences(savedPreferences), [savedPreferences])
 
   if (!loading && !user) {
     return (
-      <Notice title="Recommended for you">
-        <p className="caption">
-          Log in to see stories picked for you: the sections, topics, and city you chose when you signed up, combined
-          in one feed.
-        </p>
+      <Notice title={t('recommendedTitle')}>
+        <p className="caption">{t('recommendationsLoginIntro')}</p>
         <Link to="/login" state={RETURN_HERE} className="button button-block">
-          Log in
+          {t('login')}
         </Link>
         <p className="auth-switch">
-          New here?{' '}
+          {t('newHere')}{' '}
           <Link to="/signup" state={RETURN_HERE} className="text-link">
-            Create an account
+            {t('createAnAccount')}
           </Link>
         </p>
       </Notice>
@@ -113,18 +128,20 @@ export default function RecommendationsPage() {
 
   if (!user || profile.status === 'loading') {
     return (
-      <Notice title="Recommended for you">
-        <Spinner label="Loading your interests..." />
+      <Notice title={t('recommendedTitle')}>
+        <Spinner label={t('loadingInterests')} />
       </Notice>
     )
   }
 
   if (profile.status === 'error') {
     return (
-      <Notice title="Recommended for you">
-        <Alert kind="error">Could not load your interests: {profile.message}</Alert>
+      <Notice title={t('recommendedTitle')}>
+        <Alert kind="error">
+          {t('interestsError')} {profile.message}
+        </Alert>
         <button type="button" className="button button-block" onClick={reloadProfile}>
-          Try again
+          {t('retry')}
         </button>
       </Notice>
     )
@@ -134,6 +151,7 @@ export default function RecommendationsPage() {
 }
 
 function RecommendationsFeed({ userId, preferences }: { userId: string; preferences: Preferences }) {
+  const { language, t } = useLanguage()
   const { menuOpen, closeMenu } = useBriefingSettingsMenu()
   const [params, setParams] = useSearchParams()
   const local = params.get('view') === 'near-me'
@@ -221,7 +239,7 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
 
   const sectionChips = preferences.sections.flatMap((id) => {
     const label = categories.find((item) => item.id === id)?.label
-    return label ? [{ focus: { kind: 'section', id } as Focus, icon: SECTION_ICONS[id] ?? '📰', label }] : []
+    return label ? [{ focus: { kind: 'section', id } as Focus, icon: SECTION_ICONS[id] ?? '📰', label: categoryLabel(language, id, label) }] : []
   })
   const topicChips = preferences.followTopics
     .filter((topic) => topic.trim())
@@ -246,9 +264,13 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
     setFocus(focus.some((item) => focusKey(item) === key) ? focus.filter((item) => focusKey(item) !== key) : [...focus, chip])
   }
   const leftOut = [
-    ...preferences.mutedTopics.map((label) => ({ label, changes: { mutedTopics: preferences.mutedTopics.filter((item) => item !== label) } })),
-    ...preferences.hiddenSources.map((label) => ({ label, changes: { hiddenSources: preferences.hiddenSources.filter((item) => item !== label) } })),
+    ...preferences.mutedTopics.map((topic) => {
+      const key = MUTED_TOPIC_TEXT[topic]
+      return { id: `topic-${topic}`, label: key ? t(key) : topic, changes: { mutedTopics: preferences.mutedTopics.filter((item) => item !== topic) } }
+    }),
+    ...preferences.hiddenSources.map((label) => ({ id: `source-${label}`, label, changes: { hiddenSources: preferences.hiddenSources.filter((item) => item !== label) } })),
   ]
+  const [beforeLink, afterLink] = t('noRecommendations').split('{link}')
 
   async function savePreferences(changes: Partial<Preferences>) {
     setSaveError(null)
@@ -315,14 +337,14 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
 
   if (feedback.status !== 'loading' && !canRecommend) {
     return (
-      <Notice title="Recommended for you">
+      <Notice title={t('recommendedTitle')}>
         {feedback.status === 'error' && <>
           <Alert kind="error">{feedback.message}</Alert>
           <button type="button" className="button button-ghost button-small" onClick={retryFeedback}>Retry feedback</button>
         </>}
         <p className="caption">Choose More like this on Home or add interests to start your personalized feed.</p>
         <Link to="/" className="button button-block">Explore Home</Link>
-        <Link to="/welcome" state={RETURN_HERE} className="text-link">Choose your interests</Link>
+        <Link to="/welcome" state={RETURN_HERE} className="text-link">{t('chooseInterests')}</Link>
       </Notice>
     )
   }
@@ -331,18 +353,18 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
     <div className="dashboard">
       {menuOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={closeMenu} />}
       <Sidebar
-        title="Your interests"
+        title={t('yourInterests')}
         hours={settings.hours}
         limit={settings.limit}
         onHoursChange={(hours) => update({ hours })}
         onLimitChange={(limit) => update({ limit })}
         onRefresh={refresh}
-        refreshLabel="Refresh recommendations"
+        refreshLabel={t('refreshRecommendations')}
         menuOpen={menuOpen}
         onCloseMenu={closeMenu}
       >
         <div className="sidebar-interests">
-          <ul className="interest-chips" aria-label="Show stories for one interest">
+          <ul className="interest-chips" aria-label={t('interestsList')}>
             {chips.map((chip) => {
               const key = focusKey(chip.focus)
               const active = activeKeys.has(key)
@@ -406,10 +428,10 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
           {saveError && <Alert kind="error">{saveError}</Alert>}
           {leftOut.length > 0 && (
             <div className="interest-left-out">
-              <p className="field-help">Leaving out:</p>
+              <p className="field-help">{fill(t('leavingOut'), 'list', '').trim()}</p>
               <ul className="interest-chips">
                 {leftOut.map((item) => (
-                  <li key={item.label} className="interest-pill interest-pill-muted">
+                  <li key={item.id} className="interest-pill interest-pill-muted">
                     <span className="interest-pill-toggle">
                       <span className="interest-pill-label">{item.label}</span>
                     </span>
@@ -429,15 +451,19 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
             </div>
           )}
           <Link to="/welcome" state={RETURN_HERE} className="text-link">
-            Edit your interests
+            {t('editInterests')}
           </Link>
         </div>
       </Sidebar>
 
       <main className="main" inert={menuOpen}>
         {local ? <NearMePage embedded /> : <>
-        {loading && <Spinner label="Picking stories for you..." />}
-        {showError && <Alert kind="error">Could not load your recommendations: {error}</Alert>}
+        {loading && <Spinner label={t('pickingStories')} />}
+        {showError && (
+          <Alert kind="error">
+            {t('recommendationsError')} {error}
+          </Alert>
+        )}
         {feedback.status === 'error' && <>
           <Alert kind="error">{feedback.message}</Alert>
           <button type="button" className="button button-ghost button-small" onClick={retryFeedback}>Retry feedback</button>
@@ -445,10 +471,8 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
 
         {data && !showError && (
           <section className={loading ? 'results is-loading' : 'results'} aria-busy={loading}>
-            {data.usingFallback && (
-              <p className="caption">Some of these are backup headlines while the public news feed recovers.</p>
-            )}
-            <h1 className="section-title">{shownLabels.length > 0 ? `Recommended for you: ${shownLabels.join(', ')}` : 'Recommended for you'}</h1>
+            {data.usingFallback && <p className="caption">{t('recommendationsBackup')}</p>}
+            <h1 className="section-title">{shownLabels.length > 0 ? `${t('recommendedTitle')}: ${shownLabels.join(', ')}` : t('recommendedTitle')}</h1>
             {data.articles.length > 0 && (
               <div className="feed-controls">
                 <div className="feed-toggle" role="group" aria-label="Layout">
@@ -471,11 +495,11 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
             )}
             {data.articles.length === 0 ? (
               <Alert kind="warning">
-                No stories matched your interests in this time window. Choose More like this on Home, try a longer look-back, or{' '}
+                {beforeLink}
                 <Link to="/welcome" state={RETURN_HERE} className="text-link">
-                  add more interests
+                  {t('addInterests')}
                 </Link>
-                .
+                {afterLink}
               </Alert>
             ) : view.layout === 'list' ? (
               <StoryList articles={shownArticles} renderTag={renderTag} renderActions={renderActions} />

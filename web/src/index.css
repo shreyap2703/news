@@ -113,7 +113,8 @@
   color: var(--text-soft);
 }
 
-:root[data-theme='light'] .story-image-placeholder {
+:root[data-theme='light'] .story-image-placeholder,
+:root[data-theme='light'] .story-title-placeholder {
   background: linear-gradient(100deg, #e5edf5 30%, #d2e2f1 50%, #e5edf5 70%);
   background-size: 300% 100%;
 }
@@ -1754,10 +1755,18 @@ a.button {
   background: linear-gradient(135deg, rgba(30, 50, 80, 0.75), rgba(15, 27, 45, 0.75));
 }
 
-.story-image-placeholder {
+.story-image-placeholder,
+.story-title-placeholder {
   background: linear-gradient(100deg, rgba(30, 50, 80, 0.55) 30%, rgba(56, 84, 128, 0.65) 50%, rgba(30, 50, 80, 0.55) 70%);
   background-size: 300% 100%;
   animation: shimmer 1.6s ease-in-out infinite;
+}
+
+/* Two lines of headline, held while the headline is translated. */
+.story-title-placeholder {
+  height: 2.44em;
+  max-width: 34ch;
+  border-radius: 10px;
 }
 
 @keyframes shimmer {
@@ -3420,6 +3429,7 @@ a.button {
 
   .story,
   .story-image-placeholder,
+  .story-title-placeholder,
   .ask-ai-panel,
   .ask-ai-dots span,
   .sidebar-backdrop,

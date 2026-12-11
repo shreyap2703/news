@@ -87,6 +87,9 @@ class AskRequest(ApiModel):
     url: str = Field(min_length=1, max_length=2048, description="Article URL from a recent /api/news response.")
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
     history: list[AskMessage] = Field(default_factory=list, max_length=20)
+    language: Literal["en", "hi", "te"] = Field(
+        default="en", description='The reader\'s language. "en" answers in the language of the question.'
+    )
 
 
 class TranslationRequest(ApiModel):
