@@ -95,7 +95,7 @@ python -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt
-uvicorn api.main:app --reload --reload-dir api --port 8000
+python scripts/dev_api.py --port 8000
 ```
 
 Terminal 2, the React app:
@@ -106,11 +106,12 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. UI changes hot-reload, and API changes restart uvicorn automatically. Stop either
-server with Ctrl+C.
+Open http://localhost:5173. UI changes hot-reload, and `scripts/dev_api.py` restarts the API whenever a file in
+`api/` changes. Stop either server with Ctrl+C. (The script runs uvicorn and restarts it by ending its process, because
+`uvicorn --reload` on Windows can hang when the server has no console of its own, leaving the old code running.)
 
 If `.venv` and `web/node_modules` already exist, skip the setup commands: activate the virtual environment, then run
-only `uvicorn ...` and `npm run dev`.
+only `python scripts/dev_api.py` and `npm run dev`.
 
 ## Set up accounts (Supabase)
 
@@ -128,6 +129,8 @@ not set up yet. To turn accounts on:
    Finally, run [`supabase/migrations/20261127100000_create_saved_stories.sql`](supabase/migrations/20261127100000_create_saved_stories.sql)
    to enable private, account-backed bookmarks. Existing projects also need this migration for saved stories to work.
    Signed-in readers can choose **Read later** on a story and find it under **Watch Later** in the account menu.
+   Run [`supabase/migrations/20261202100000_story_feedback.sql`](supabase/migrations/20261202100000_story_feedback.sql)
+   to enable private, account-backed recommendation feedback.
    To enable account deletion, also run
    [`supabase/migrations/20261127110000_delete_own_account.sql`](supabase/migrations/20261127110000_delete_own_account.sql).
    The signed-in reader can then permanently delete their own account from their profile; the profile and saved
@@ -207,7 +210,7 @@ Headlines work without this step; until it is done, Ask AI replies that it is no
 
    ```bash
    export NVIDIA_API_KEY="nvapi-..."
-   uvicorn api.main:app --reload --reload-dir api --port 8000
+   python scripts/dev_api.py --port 8000
    ```
 
    Restart uvicorn after setting or changing the key: a running server does not see new environment variables.
@@ -270,7 +273,7 @@ the bundle at build time, so rebuild after changing them.
 | `web/` | `npm run build`                                    | Type-check and build the production bundle to `web/dist` |
 | `web/` | `npm run lint`                                     | Lint the frontend with Oxlint                            |
 | `web/` | `npm run preview`                                  | Preview the production build (also proxies `/api`)       |
-| root   | `uvicorn api.main:app --reload --reload-dir api`   | Run the API with auto-reload                             |
+| root   | `python scripts/dev_api.py`                        | Run the API, restarting it when `api/` changes           |
 
 ## API
 
@@ -283,7 +286,7 @@ Interactive documentation is available at http://localhost:8000/docs while the A
 | GET    | `/api/trending` | Stories combined across sections. Query: `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Each article includes its section as `category`. |
 | GET    | `/api/news/summary` | One story with a two- or three-sentence summary built from several outlets' coverage (see [Story summaries and images](#story-summaries-and-images)). Query: `url` (an article `url` from a recent `/api/news` or `/api/recommendations` response; other URLs get a 404). Returns the article, with the summary in `context`. |
 | POST   | `/api/news/translate` | Translate a recently listed story's headline and summary (summarizing the story first if needed). Body `{"url", "language"}`, where language is `hi` or `te`. Returns `{title, context}`. Requires `NVIDIA_API_KEY`; unlisted stories return 404. |
-| GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; only the part before a comma is searched), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
+| GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; up to 10 cities or states, each searched by the part before a comma), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `city`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
 | POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history", "language"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`, and `language` is `en` (the default: answers in the language of the question), `hi`, or `te`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
 | POST   | `/api/briefing`   | Body `{"category", "hours", "limit", "apiKey"}`. Summarizes up to 20 current headlines with `gpt-4.1-mini` using the caller's own key and returns `{"briefing": "<markdown>"}`. |
 
@@ -357,21 +360,52 @@ Readers who have not chosen any sections, topics, or city yet get a link to choo
 The backend (`api/recommendations.py`) reads each interest, then merges the results:
 
 - **Sections** give their latest headlines, the same ones the headlines page shows.
-- **Topics to follow** and your **city** are searched across every section's feeds, like the search box. Only the
-  part of the city before a comma is searched ("Hyderabad, Telangana" becomes "Hyderabad"). Short topics, such as
+- **Topics to follow** and your **cities** (up to five) are searched across every section's feeds, like the search box. Only the
+  part of each city before a comma is searched ("Hyderabad, Telangana" becomes "Hyderabad"). Short topics, such as
   "AI" or "UK", bring only stories that name them in the headline.
 - Stories are merged in rounds so that no single interest fills the feed: each round takes the next new story from
   every interest, followed topics first (as the welcome page promises), then sections in the order you picked them,
-  then your city. A story appears once, even when several interests or several outlets' copies of it bring it in.
+  then your cities. A story appears once, even when several interests or several outlets' copies of it bring it in.
 - **Topics to mute** are recognized by the headline (live blogs and opinion pieces also by their address), and
   **sources** you turned off are left out whatever a feed calls them (for example "BBC" or "BBC News"). Both apply
   only to this page; the headlines page still shows every story.
+- **More like this / Less like this** on **Home** stores account feedback for **For you**, without reordering Home.
+  For you searches headline keywords from up to three recent liked stories alongside followed interests, then
+  promotes similar stories and demotes disliked ones using overlapping headline words. These are approximate
+  matches, subject to available coverage; dislikes do not completely hide a topic. Open For you to see the changes.
+  Select the same button on Home again to undo it. Feedback uses the latest 200 entries, respects the API's
+  20-topic limit, and does not change muted topics or hidden sources. Liked stories can seed For you even before
+  signup interests are chosen.
 - A topic or city search that finds nothing adds nothing, rather than the backup headlines. A section's backup
   headlines can still appear, with a note above the stories.
+- Cities that share a name with a place elsewhere leave out stories about the other place. "Hyderabad" drops stories
+  from Pakistani publishers or `.pk` sites and headlines naming Sindh, Karachi, or nearby towns, unless your saved
+  city names Sindh or Pakistan.
 
 The sidebar lists your interests and what is being left out, with **Edit your interests**, which opens the welcome
-page and returns here when you save or cancel. **Look back** and **Number of headlines** are shared with the
+page and returns here when you save or cancel.
+Click interests to show only their stories (pick several to combine them); **Show all interests** clears the
+selection. The selection is kept in the page address (`?interest=...`), so it survives a reload and can be shared.
+Remove an interest with its **×**, or add a topic or city with the form below the list, without leaving the page;
+**×** on a left-out topic or source brings it back. **Look back** and **Number of headlines** are shared with the
 headlines page, and **Refresh recommendations** fetches the stories again.
+
+Above the stories, choose **One at a time** (the carousel) or **List**, and **Best match** (the merged order) or
+**Newest first**; the browser remembers both. **Not interested** on a story hides its source or stops following the
+interest that brought it in. Stories without a picture show a tile with the publisher's name instead.
+
+Clicking a story's headline (in the carousel or the list, on any page) opens it inside The Daily Pulse at `/read`:
+the picture, the summary combined from several outlets' coverage, **Ask AI**, save, share, and the story timeline,
+with **Read on {publisher}** for the original article. The story's title, publisher, date, and picture travel in the
+address, so the page also works after a reload; the summary is rebuilt only while the story is still in the
+server's recent news cache.
+
+**Near me** (available directly at `/near-me`, without a navigation option) searches the city entered by the reader (or one of the cities already saved in their profile) across available
+news sources from the past seven days. The city is sent to the news search providers; no device location is requested.
+The **story timeline** lists related, dated reports in publication order when enough coverage is available; publication
+dates do not necessarily indicate when an event happened, and the available related search covers recent reports.
+**Your Briefing → Preview today’s briefing** can read the stories aloud with an English device voice when one is
+available. Its duration varies with the available story summaries.
 
 ## Changes from the Streamlit version
 
@@ -427,6 +461,9 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
 - **uvicorn reports "Address already in use".** Another process is using port 8000. Stop it, or start the API with
   another `--port` and update the proxy target in `web/vite.config.ts` to match. (Vite automatically moves to the next
   free port if 5173 is taken and prints the URL to open.)
+- **API changes do not take effect, or `uvicorn --reload` prints "Reloading..." and stops answering.** On Windows,
+  uvicorn's reloader can hang when the server has no console of its own. Start the API with
+  `python scripts/dev_api.py` instead.
 - **The log in page says "Accounts are not set up yet".** `web/.env.local` is missing or incomplete, or the dev
   server started before you created it. Fill it in (see [Set up accounts](#set-up-accounts-supabase)) and restart
   `npm run dev`; for the production build, run `npm run build` again.
@@ -497,7 +534,7 @@ use it as the backup source instead of Google News, set a NewsAPI key before sta
 
 ```bash
 export NEWSAPI_KEY="your_key_here"
-uvicorn api.main:app --reload --reload-dir api --port 8000
+python scripts/dev_api.py --port 8000
 ```
 
 For sections, NewsAPI is used when publisher feeds return nothing. For searches, its results are combined with

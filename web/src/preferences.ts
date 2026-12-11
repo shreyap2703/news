@@ -5,7 +5,8 @@ export interface Preferences {
   /** Section ids from /api/categories, in the order picked; the first is shown when the app opens. */
   sections: string[]
   followTopics: string[]
-  city: string
+  /** Cities or states for "Near you" local news, such as "Hyderabad, Telangana". */
+  cities: string[]
   languages: string[]
   summaryLength: 'quick' | 'standard'
   mutedTopics: string[]
@@ -23,7 +24,7 @@ export interface Preferences {
 export const DEFAULT_PREFERENCES: Preferences = {
   sections: [],
   followTopics: [],
-  city: '',
+  cities: [],
   languages: ['English'],
   summaryLength: 'standard',
   mutedTopics: [],
@@ -111,6 +112,40 @@ export const CITY_SUGGESTIONS = [
   'Chennai, Tamil Nadu',
 ]
 
+/** How many cities a reader can follow; the API accepts up to 10. */
+export const MAX_CITIES = 5
+
+/** The city or state without the state after a comma ("Hyderabad, Telangana" -> "Hyderabad"). */
+export function placeName(city: string): string {
+  return city.split(',')[0].trim()
+}
+
+/** Adds a typed topic, unless it is empty or already followed (in any capitalisation). */
+export function withTopic(prefs: Preferences, draft: string): Preferences {
+  const topic = draft.trim()
+  if (!topic || prefs.followTopics.some((item) => item.toLowerCase() === topic.toLowerCase())) return prefs
+  return { ...prefs, followTopics: [...prefs.followTopics, topic] }
+}
+
+/** Whether a city is already followed, so "hyderabad" is not added beside "Hyderabad, Telangana". */
+export function hasCity(cities: string[], city: string): boolean {
+  const place = placeName(city).toLowerCase()
+  return cities.some((item) => placeName(item).toLowerCase() === place)
+}
+
+/** Adds a typed city, unless it is empty, already followed, or over MAX_CITIES. */
+export function withCity(prefs: Preferences, draft: string): Preferences {
+  const city = draft.trim()
+  if (!placeName(city) || hasCity(prefs.cities, city) || prefs.cities.length >= MAX_CITIES) return prefs
+  return { ...prefs, cities: [...prefs.cities, city] }
+}
+
+/** Saved cities; preferences saved before several cities were allowed have a single "city". */
+function savedCities(value: { [key: string]: Json | undefined }): string[] {
+  if (Array.isArray(value.cities)) return strings(value.cities, []).filter((city) => placeName(city))
+  return typeof value.city === 'string' && placeName(value.city) ? [value.city.trim()] : []
+}
+
 function strings(value: unknown, fallback: string[]): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : fallback
 }
@@ -126,7 +161,7 @@ export function parsePreferences(value: Json | null | undefined): Preferences | 
   return {
     sections: strings(value.sections, d.sections),
     followTopics: strings(value.followTopics, d.followTopics),
-    city: typeof value.city === 'string' ? value.city : d.city,
+    cities: savedCities(value),
     languages: strings(value.languages, d.languages),
     summaryLength: oneOf(value.summaryLength, ['quick', 'standard'], d.summaryLength),
     mutedTopics: strings(value.mutedTopics, d.mutedTopics),
@@ -156,7 +191,7 @@ export function preferencesWithTheme(value: Json | null | undefined, theme: Pref
 export function hasInterests(preferences: Preferences): boolean {
   return preferences.sections.length > 0 ||
     preferences.followTopics.some((topic) => topic.trim()) ||
-    preferences.city.split(',')[0].trim() !== ''
+    preferences.cities.some((city) => placeName(city) !== '')
 }
 
 /** Puts the user's chosen sections first, in the order they picked them. */

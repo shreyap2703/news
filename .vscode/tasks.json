@@ -22,12 +22,7 @@
 			"type": "shell",
 			"command": "python",
 			"args": [
-				"-m",
-				"uvicorn",
-				"api.main:app",
-				"--reload",
-				"--reload-dir",
-				"api",
+				"scripts/dev_api.py",
 				"--port",
 				"8000"
 			],

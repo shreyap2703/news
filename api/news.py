@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 
 GOOGLE_NEWS_RSS_URL = "https://news.google.com/rss/search"
 BING_NEWS_RSS_URL = "https://www.bing.com/news/search"
+# Bing News RSS returns about this many results a page; a search reads this many pages.
+BING_PAGE_SIZE = 10
+BING_PAGES = 3
 # Google News' own endpoint for turning an article link into the publisher URL it redirects to.
 GOOGLE_NEWS_DECODE_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 REQUEST_TIMEOUT_SECONDS = 20
@@ -598,6 +601,25 @@ def get_story_summary(article_url: str) -> Optional[Article]:
     return _story_summaries.get(article_url, _summarize_story, article).result().article
 
 
+def get_story_timeline(article_url: str) -> Optional[list[Article]]:
+    """Return dated related reports for a listed live story, or None if the story is unknown."""
+    with _listed_articles_lock:
+        entry = _listed_articles.get(article_url)
+    if entry is None:
+        return None
+    article, live = entry
+    if not live:
+        return []
+    reports = [article, *_related_coverage(article)]
+    dated = [report for report in reports if report.url and report.source and _parse_iso8601(report.published)]
+    dated.sort(key=_published_seconds)
+    unique: list[Article] = []
+    for report in dated:
+        if all(headline_similarity(report.title, other.title)[2] < COPY_MIN_SIMILARITY for other in unique):
+            unique.append(report)
+    return unique if len(unique) >= 2 else []
+
+
 def get_article_for_questions(article_url: str) -> Optional[tuple[Article, str]]:
     """Return a listed article and its page's text, for answering questions about it, or None if it is not listed.
 
@@ -795,11 +817,24 @@ def _read_google_news_feed(url: str, topic: str) -> list[Article]:
 
 
 def fetch_bing_news(search: str, hours: int) -> list[Article]:
-    """Search Bing News RSS when the primary search source has no results."""
+    """Search Bing News RSS, newest first. Its results include a picture, a description, and the publisher's link."""
+    articles: list[Article] = []
+    seen: set[str] = set()
+    for first in range(1, BING_PAGE_SIZE * BING_PAGES, BING_PAGE_SIZE):
+        page = _fetch_bing_page(search, hours, first)
+        new = [article for article in page if article.url not in seen]
+        if not new:
+            break
+        seen.update(article.url for article in new)
+        articles.extend(new)
+    return articles
+
+
+def _fetch_bing_page(search: str, hours: int, first: int) -> list[Article]:
     try:
         response = _session().get(
             BING_NEWS_RSS_URL,
-            params={"q": search, "format": "rss", "mkt": "en-US"},
+            params={"q": search, "format": "rss", "mkt": "en-US", "qft": 'sortbydate="1"', "first": str(first)},
             timeout=REQUEST_TIMEOUT_SECONDS,
             headers=SHORT_HEADERS,
         )
@@ -1211,16 +1246,32 @@ def fetch_news_articles(category: NewsCategory, hours: int, search: Optional[str
     articles = fetch_publisher_feeds(category, hours, search=search)
     if search and search.strip():
         additional = _fetch_newsapi_articles(category, hours, search=search, limit=50) if _newsapi_key() else []
-        if not additional:
-            additional = fetch_google_news(category, hours, search=search)
-        if not additional:
-            additional = fetch_bing_news(search.strip(), hours)
-        return [*additional, *articles]
+        if additional:
+            return [*additional, *articles]
+        bing = fetch_bing_news(search.strip(), hours)
+        google = fetch_google_news(category, hours, search=search)
+        return _details_first([*articles, *bing, *google])
     if articles:
         return articles
     if _newsapi_key():
         return _fetch_newsapi_articles(category, hours, search=search, limit=limit)
     return fetch_google_news(category, hours, search=search)
+
+
+def _details_first(articles: Iterable[Article]) -> list[Article]:
+    """Search results, each story once, with those that already have a picture or text first, newest first.
+
+    Google News results have neither, and filling them in means asking Google to decode each link, which it often
+    refuses with HTTP 429; so the same story from a publisher feed or Bing is kept instead, and the rest come last.
+    """
+    unique: list[Article] = []
+    for article in articles:
+        if all(not same_story(article, other) for other in unique):
+            unique.append(article)
+    detailed = [article for article in unique if article.image_url or article.context]
+    bare = [article for article in unique if not (article.image_url or article.context)]
+    detailed.sort(key=lambda article: article.published, reverse=True)
+    return [*detailed, *bare]
 
 
 def fetch_publisher_feeds(category: NewsCategory, hours: int, search: Optional[str] = None) -> list[Article]:

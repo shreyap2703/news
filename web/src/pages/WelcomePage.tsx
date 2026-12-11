@@ -10,12 +10,17 @@ import {
   DEFAULT_PREFERENCES,
   HIDDEN_WELCOME_SECTIONS,
   LANGUAGE_OPTIONS,
+  MAX_CITIES,
   MUTE_OPTIONS,
   SECTION_ICONS,
   SOURCE_OPTIONS,
   SUGGESTED_TOPICS,
+  hasCity,
   parsePreferences,
+  placeName,
   preferenceSetupPending,
+  withCity,
+  withTopic,
   type Preferences,
 } from '../preferences.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
@@ -96,6 +101,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
   )
   const [prefs, setPrefs] = useState(initial)
   const [topicDraft, setTopicDraft] = useState('')
+  const [cityDraft, setCityDraft] = useState('')
   const [categories, setCategories] = useState<Category[]>([])
   const [categoriesError, setCategoriesError] = useState<string | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
@@ -141,14 +147,37 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
     }
   }
 
-  function addTopic(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter') return
-    event.preventDefault()
-    const topic = topicDraft.trim()
-    if (topic && !prefs.followTopics.some((item) => item.toLowerCase() === topic.toLowerCase())) {
-      update({ followTopics: [...prefs.followTopics, topic] })
-    }
+  /** The preferences with anything typed but not yet added in the topic and city boxes, so it is not lost. */
+  function withDrafts(current: Preferences): Preferences {
+    return withCity(withTopic(current, topicDraft), cityDraft)
+  }
+
+  function addTopic() {
+    setPrefs((current) => withTopic(current, topicDraft))
     setTopicDraft('')
+  }
+
+  function addCity() {
+    setPrefs((current) => withCity(current, cityDraft))
+    setCityDraft('')
+  }
+
+  function onEnter(add: () => void) {
+    return (event: KeyboardEvent<HTMLInputElement>) => {
+      // Enter also confirms a word typed with an input method editor; that should not add it yet.
+      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      add()
+    }
+  }
+
+  function next() {
+    const chosen = withDrafts(prefs)
+    setPrefs(chosen)
+    setTopicDraft('')
+    setCityDraft('')
+    if (step < STEPS.length - 1) setStep(step + 1)
+    else void finish({ ...chosen, theme })
   }
 
   const name = displayName(user, profile).split(' ')[0]
@@ -156,6 +185,8 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
     .map((id) => categories.find((category) => category.id === id)?.label)
     .filter(Boolean)
   const topicChoices = [...SUGGESTED_TOPICS, ...prefs.followTopics.filter((topic) => !SUGGESTED_TOPICS.includes(topic))]
+  const cityChoices = [...CITY_SUGGESTIONS.filter((city) => !hasCity(prefs.cities, city)), ...prefs.cities]
+  const citiesFull = prefs.cities.length >= MAX_CITIES
   const remainingLanguages = LANGUAGE_OPTIONS.filter((language) => !prefs.languages.includes(language))
   const saving = save.status === 'saving' || themeSaving
   const canContinue = step !== 0 || prefs.sections.length > 0
@@ -212,43 +243,65 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
                   </Chip>
                 ))}
               </div>
-              <label className="field pref-field">
-                <span className="visually-hidden">Add a topic to follow</span>
+              <div className="field pref-field pref-add">
+                <label className="visually-hidden" htmlFor="pref-topic">Add a topic to follow</label>
                 <input
+                  id="pref-topic"
                   type="text"
                   value={topicDraft}
                   maxLength={60}
                   onChange={(event) => setTopicDraft(event.target.value)}
-                  onKeyDown={addTopic}
-                  placeholder="Add your own, e.g. Electric vehicles, then press Enter"
+                  onKeyDown={onEnter(addTopic)}
+                  placeholder="Add your own, e.g. Electric vehicles"
                 />
-              </label>
+                <button type="button" className="button button-small" disabled={!topicDraft.trim()} onClick={addTopic}>
+                  Add
+                </button>
+              </div>
             </Group>
 
             <Group
               title={
                 <>
-                  Your city or state <span className="pref-optional">(optional)</span>
+                  Your cities or states <span className="pref-optional">(optional)</span>
                 </>
               }
-              hint='Adds a "Near you" section with local news. We only use it to pick stories.'
+              hint={`Each one adds local news to "Near you". Pick up to ${MAX_CITIES}. We only use them to pick stories.`}
             >
-              <label className="field pref-field">
-                <span className="visually-hidden">City or state</span>
+              <div className="pref-chips">
+                {cityChoices.map((city) => {
+                  const pressed = prefs.cities.includes(city)
+                  return (
+                    <Chip
+                      key={city}
+                      pressed={pressed}
+                      onClick={() => {
+                        if (pressed) update({ cities: prefs.cities.filter((item) => item !== city) })
+                        else if (!citiesFull) update({ cities: [...prefs.cities, city] })
+                      }}
+                    >
+                      <span aria-hidden="true">📍</span>
+                      {city}
+                    </Chip>
+                  )
+                })}
+              </div>
+              <div className="field pref-field pref-add">
+                <label className="visually-hidden" htmlFor="pref-city">Add a city or state</label>
                 <input
+                  id="pref-city"
                   type="text"
-                  list="pref-cities"
-                  value={prefs.city}
+                  value={cityDraft}
                   maxLength={80}
-                  onChange={(event) => update({ city: event.target.value })}
-                  placeholder="Start typing a city or state"
+                  disabled={citiesFull}
+                  onChange={(event) => setCityDraft(event.target.value)}
+                  onKeyDown={onEnter(addCity)}
+                  placeholder={citiesFull ? `You're following ${MAX_CITIES} cities; remove one to add another` : 'Add a city or state, e.g. Pune'}
                 />
-              </label>
-              <datalist id="pref-cities">
-                {CITY_SUGGESTIONS.map((city) => (
-                  <option key={city} value={city} />
-                ))}
-              </datalist>
+                <button type="button" className="button button-small" disabled={citiesFull || !cityDraft.trim()} onClick={addCity}>
+                  Add
+                </button>
+              </div>
             </Group>
 
             <Group
@@ -421,7 +474,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
 
             <p className="pref-preview">
               ✨ Your briefing: <strong>{sectionLabels.join(', ') || 'Top World News'}</strong>
-              {prefs.city.trim() && ` · Near you: ${prefs.city.trim()}`}
+              {prefs.cities.length > 0 && ` · Near you: ${prefs.cities.map(placeName).join(', ')}`}
               {prefs.languages.length > 0 && ` · ${prefs.languages.map((language) => language.split(' ').pop()).join(' & ')}`}
               {` · ${prefs.summaryLength === 'quick' ? 'Quick' : 'Standard'} summaries`}
               {` · ${{ dark: 'Dark', light: 'Light', system: 'Device' }[theme]} theme`}
@@ -453,7 +506,7 @@ function PreferencesForm({ user, initial, firstVisit }: { user: User; initial: P
             type="button"
             className="button"
             disabled={saving || !canContinue}
-            onClick={() => (step < STEPS.length - 1 ? setStep(step + 1) : finish({ ...prefs, theme }))}
+            onClick={next}
           >
             {saving ? 'Saving...' : step < STEPS.length - 1 ? 'Continue →' : firstVisit ? 'Start reading →' : 'Save preferences'}
           </button>

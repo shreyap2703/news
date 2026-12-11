@@ -130,11 +130,16 @@ def _strings(preferences: dict, name: str) -> list[str]:
 
 
 def _message(user_id: str, email: str, preferences: dict, day: str, origin: str, secret: str, sender: str) -> dict:
-    city = preferences.get("city", "")
-    if not isinstance(city, str):
-        raise ValueError("Invalid briefing preference: city.")
+    # Preferences saved before several cities were allowed have a single "city".
+    if "cities" in preferences:
+        cities = _strings(preferences, "cities")
+    else:
+        city = preferences.get("city", "")
+        if not isinstance(city, str):
+            raise ValueError("Invalid briefing preference: city.")
+        cities = [city]
     articles, _backup = recommend(_strings(preferences, "sections"), _strings(preferences, "followTopics"),
-                                   city, _strings(preferences, "mutedTopics"), _strings(preferences, "hiddenSources"), 24, 5)
+                                   cities, _strings(preferences, "mutedTopics"), _strings(preferences, "hiddenSources"), 24, 5)
     if not articles:
         raise ValueError("No matching headlines for a scheduled briefing.")
     unsubscribe_url = f"{origin}/api/briefing/unsubscribe?{urlencode({'token': make_unsubscribe_token(user_id, secret)})}"

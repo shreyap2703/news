@@ -1,11 +1,17 @@
 import { hyphenateSync } from 'hyphen/en'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { errorMessage, fetchStorySummary, translateStory } from '../api.ts'
+import { Link } from 'react-router'
+import { errorMessage, translateStory } from '../api.ts'
 import { useLanguage } from '../language.ts'
 import type { Article } from '../types.ts'
+import { formatPublished } from '../published.ts'
+import { readerPath } from '../reader.ts'
+import { lookUpSummary } from '../storySummary.ts'
 import { AskAiButton, AskAiPanel } from './AskAi.tsx'
+import NoPicture from './NoPicture.tsx'
 import SaveStoryButton from './SaveStoryButton.tsx'
 import ShareStory from './ShareStory.tsx'
+import StoryTimeline from './StoryTimeline.tsx'
 import { Spinner } from './Status.tsx'
 
 // Space kept between the headline and a picture centred on the whole card.
@@ -24,12 +30,13 @@ function pictureOffset(card: HTMLElement): number | null {
   const actions = card.querySelector('.story-actions')
   if (!image || !title || !body || !actions) return null
   const style = getComputedStyle(card)
+  const actionStyle = getComputedStyle(actions)
   const top = card.getBoundingClientRect().top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)
   const textHeight =
     body.getBoundingClientRect().bottom -
     top +
     parseFloat(getComputedStyle(body).marginBottom) +
-    actions.getBoundingClientRect().height
+    actions.getBoundingClientRect().height - parseFloat(actionStyle.paddingTop) - parseFloat(actionStyle.paddingBottom)
   const centred = (textHeight - image.getBoundingClientRect().height) / 2
   return Math.round(Math.max(centred, title.getBoundingClientRect().bottom - top + IMAGE_HEADLINE_GAP))
 }
@@ -45,28 +52,6 @@ function usePictureOffset(card: HTMLElement | null): number | null {
   }, [card])
   // A result measured on the previous story's card does not apply to this one.
   return result !== null && result.card === card ? result.offset : null
-}
-
-// Shared by every carousel, so returning to a section reuses the summaries that were already built.
-const summaryLookups = new Map<string, Promise<Article | null>>()
-
-function lookUpSummary(url: string): Promise<Article | null> {
-  let lookup = summaryLookups.get(url)
-  if (!lookup) {
-    lookup = fetchStorySummary(url).then(
-      (story) => {
-        // Only summaries with text are kept: when a story's pages could not be read, the next visit asks again.
-        if (!story.context) summaryLookups.delete(url)
-        return story
-      },
-      () => {
-        summaryLookups.delete(url)
-        return null
-      },
-    )
-    summaryLookups.set(url, lookup)
-  }
-  return lookup
 }
 
 type StoryTranslation = Pick<Article, 'title' | 'context'>
@@ -89,20 +74,16 @@ function lookUpTranslation(url: string, language: 'hi' | 'te'): Promise<StoryTra
   return lookup
 }
 
-function formatPublished(value: string, language: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(language === 'en' ? undefined : language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
-}
-
 interface StoryCarouselProps<T extends Article> {
   articles: T[]
   /** Display a shared snapshot without looking it up in the current server's news cache. */
   snapshot?: boolean
   /** Something to show beside the publisher's name, such as why a story is recommended. */
   renderTag?: (article: T) => ReactNode
+  renderActions?: (article: T) => ReactNode
 }
 
-export default function StoryCarousel<T extends Article>({ articles, renderTag, snapshot = false }: StoryCarouselProps<T>) {
+export default function StoryCarousel<T extends Article>({ articles, renderTag, renderActions, snapshot = false }: StoryCarouselProps<T>) {
   const { language, t } = useLanguage()
   const [index, setIndex] = useState(0)
   // Story URL -> the story with its combined summary, or null when none could be built.
@@ -111,6 +92,8 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
   const [brokenImages, setBrokenImages] = useState<ReadonlySet<string>>(() => new Set())
   // The story whose Ask AI conversation is open, if any.
   const [chatUrl, setChatUrl] = useState<string | null>(null)
+  const [timelineUrl, setTimelineUrl] = useState<string | null>(null)
+  const timelinePanelId = useId()
   const chatPanelId = useId()
   const askButtonRef = useRef<HTMLButtonElement>(null)
   const [card, setCard] = useState<HTMLElement | null>(null)
@@ -162,9 +145,11 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
 
   const step = (offset: number) => {
     setChatUrl(null)
+    setTimelineUrl(null)
     setIndex((previous) => ((previous < total ? previous : 0) + offset + total) % total)
   }
   const chatOpen = chatUrl === article.url
+  const timelineOpen = timelineUrl === article.url
   const translationKey = `${language}:${article.url}`
   const translated = language === 'en' ? undefined : translations[translationKey]
   const translation = translated && 'title' in translated ? translated : undefined
@@ -182,11 +167,9 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
     setTranslationAttempt((value) => value + 1)
   }
   const imageUrl = shown.imageUrl && !brokenImages.has(shown.imageUrl) ? shown.imageUrl : ''
-  // While the summary loads, a placeholder holds the picture's place so the layout does not jump when it arrives.
-  const hasMedia = imageUrl !== '' || summarizing
-  const cardClass = ['news-card story', hasMedia && 'has-media', pictureTop !== null && 'picture-placed']
-    .filter(Boolean)
-    .join(' ')
+  // While the summary loads, a placeholder holds the picture's place so the layout does not jump when it arrives;
+  // stories without a photo get a tile with the publisher's name instead, so every card has the same shape.
+  const cardClass = pictureTop !== null ? 'news-card story has-media picture-placed' : 'news-card story has-media'
 
   return (
     <div className="carousel">
@@ -220,7 +203,9 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
           <div className="story-title story-title-placeholder" aria-hidden="true" />
         ) : (
           <h3 className="story-title" lang={translation ? language : article.language}>
-            {title}
+            {!snapshot && article.url ? (
+              <Link className="story-title-link" to={readerPath(article)} state={{ article: shown }}>{title}</Link>
+            ) : title}
           </h3>
         )}
         {imageUrl ? (
@@ -232,8 +217,10 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
             referrerPolicy={snapshot ? 'no-referrer' : undefined}
             onError={() => setBrokenImages((previous) => new Set(previous).add(imageUrl))}
           />
+        ) : summarizing ? (
+          <div className="story-image story-image-placeholder" aria-hidden="true" />
         ) : (
-          summarizing && <div className="story-image story-image-placeholder" aria-hidden="true" />
+          <NoPicture source={article.source} className="story-image" />
         )}
         {summarizing ? (
           <Spinner label={t('readingCoverage')} />
@@ -268,8 +255,17 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
             />
             <SaveStoryButton article={article} />
             <ShareStory article={shown} loading={summarizing} />
+            {renderActions?.(article)}
+            {!snapshot && (
+              <button type="button" className="button button-ghost button-small"
+                aria-expanded={timelineOpen} aria-controls={timelineOpen ? timelinePanelId : undefined}
+                onClick={() => setTimelineUrl(timelineOpen ? null : article.url)}>
+                <span aria-hidden="true">🕒</span> {t('storyTimeline')}
+              </button>
+            )}
           </div>
         )}
+        {!snapshot && article.url && timelineOpen && <StoryTimeline key={article.url} article={article} id={timelinePanelId} />}
         {chatOpen && (
           <AskAiPanel
             id={chatPanelId}
