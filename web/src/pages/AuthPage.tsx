@@ -38,6 +38,9 @@ const TEXT = {
   },
 } as const
 
+// Confirmation links lead back to the address the app was opened at, which only this computer can open here.
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
 /** Router state as an object, so more can be added to it. */
 function asObject(state: unknown): object {
   return state !== null && typeof state === 'object' ? state : {}
@@ -124,6 +127,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
               {afterEmail}
             </Alert>
             <p className="caption">{t('noEmailYet')}</p>
+            {LOCAL_HOSTS.has(window.location.hostname) && <p className="caption">{t('openLinkHere')}</p>}
             {resend.status === 'sent' && <Alert kind="success">{t('linkResent')}</Alert>}
             {resend.status === 'error' && (
               <Alert kind="error">

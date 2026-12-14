@@ -2,11 +2,14 @@
 
 import html
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePath
 from typing import Annotated
 
 import openai
-from fastapi import FastAPI, HTTPException, Query
+from dotenv import load_dotenv
+from fastapi import FastAPI, Header, HTTPException, Query
 import requests
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,10 +20,26 @@ from starlette.types import Scope
 
 from .ask import answer_in_english, answer_question, describe_error, nvidia_api_key
 from .briefing import summarize_headlines
-from .email_delivery import unsubscribe, unsubscribe_secret, verify_unsubscribe_token
+from .email_delivery import (
+    ENV_FILE,
+    EmailNotConfirmed,
+    EmailServiceError,
+    NoStories,
+    NotConfigured,
+    NotSignedIn,
+    TooSoon,
+    request_config,
+    send_briefing_now,
+    start_daily_briefings,
+    unsubscribe,
+    unsubscribe_secret,
+    verify_unsubscribe_token,
+)
 from .models import (
     Article,
     AskRequest,
+    BriefingEmailSent,
+    BriefingEmailStatus,
     BriefingRequest,
     BriefingResponse,
     Category,
@@ -67,10 +86,21 @@ class SinglePageApp(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Settings kept in .env (such as the email service's keys) fill in whatever the environment does not set.
+    load_dotenv(ENV_FILE)
+    app.state.daily_briefings = start_daily_briefings()
+    yield
+    if app.state.daily_briefings is not None:
+        app.state.daily_briefings.stop()
+
+
 app = FastAPI(
     title="The Daily Pulse API",
     version="1.0.0",
     description="Recent headlines from publishers' RSS feeds, with Google News RSS as the backup source.",
+    lifespan=lifespan,
 )
 
 
@@ -258,6 +288,48 @@ def create_briefing(request: BriefingRequest) -> BriefingResponse:
         detail = f"Could not generate the AI briefing: {_openai_error_message(exc)}"
         raise HTTPException(status_code=502, detail=detail) from exc
     return BriefingResponse(briefing=briefing)
+
+
+@app.get("/api/briefing/email/status")
+def briefing_email_status() -> BriefingEmailStatus:
+    """Whether this server can email briefings, and whether it is sending the daily ones."""
+    try:
+        request_config()
+    except NotConfigured:
+        return BriefingEmailStatus(configured=False, daily_emails=False)
+    daily = getattr(app.state, "daily_briefings", None)
+    return BriefingEmailStatus(configured=True, daily_emails=daily is not None and daily.running)
+
+
+@app.post("/api/briefing/email")
+def email_briefing(
+    authorization: Annotated[str, Header(description="Bearer and the reader's Supabase access token.")] = "",
+) -> BriefingEmailSent:
+    """Email the signed-in reader today's briefing, at the confirmed address on their account."""
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(status_code=401, detail="Log in to email yourself the briefing.")
+    try:
+        return BriefingEmailSent(sent_to=send_briefing_now(token.strip()))
+    except NotConfigured as exc:
+        logger.warning("Briefing emails are not set up: %s", exc)
+        raise HTTPException(status_code=503, detail=f"Briefing emails are not set up on this server yet. {exc}") from exc
+    except NotSignedIn as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except EmailNotConfirmed as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except TooSoon as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": str(exc.seconds)}) from exc
+    except NoInterestsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NoStories as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except EmailServiceError as exc:
+        logger.warning("A requested briefing email was not sent: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (requests.RequestException, ValueError) as exc:
+        logger.exception("Could not email a requested briefing.")
+        raise HTTPException(status_code=503, detail="Could not check your account with Supabase. Please try again.") from exc
 
 
 def _unsubscribe_user(token: str) -> str:

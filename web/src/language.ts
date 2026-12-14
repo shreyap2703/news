@@ -58,6 +58,12 @@ const translations = {
   checkingSession: ['Checking your session...', 'आपका सेशन जाँचा जा रहा है...', 'మీ సెషన్‌ను తనిఖీ చేస్తోంది...'],
   checkEmail: ['Check {email} for a confirmation link. Open it to activate your account.', 'हमने {email} पर पुष्टि लिंक भेजा है। अपना अकाउंट सक्रिय करने के लिए उसे खोलें।', 'మేము {email} కు నిర్ధారణ లింక్ పంపాము. మీ ఖాతాను యాక్టివేట్ చేయడానికి దాన్ని తెరవండి.'],
   noEmailYet: ['If the email hasn’t arrived, check your spam folder or request another link.', 'अगर ईमेल नहीं आया है, तो अपना स्पैम फ़ोल्डर देखें या नया लिंक मँगवाएँ।', 'ఇమెయిల్ రాకపోతే, మీ స్పామ్ ఫోల్డర్‌ను చూడండి లేదా మరో లింక్‌ను పంపమని అడగండి.'],
+  // Shown while the app runs on localhost, whose confirmation links only open on the same computer.
+  openLinkHere: [
+    'Open the link on this computer. On a phone the page won’t load, because the link leads to this computer’s address (localhost), but opening it there still confirms your email, so you can log in here.',
+    'यह लिंक इसी कंप्यूटर पर खोलें। फ़ोन पर पेज नहीं खुलेगा, क्योंकि लिंक इस कंप्यूटर के पते (localhost) पर ले जाता है। फिर भी, फ़ोन पर लिंक खोलने से आपका ईमेल पुष्ट हो जाता है, इसलिए आप यहाँ लॉग इन कर सकते हैं।',
+    'ఈ లింక్‌ను ఈ కంప్యూటర్‌లోనే తెరవండి. ఫోన్‌లో పేజీ తెరుచుకోదు, ఎందుకంటే లింక్ ఈ కంప్యూటర్ చిరునామా (localhost) కి తీసుకెళ్తుంది. అయినప్పటికీ ఫోన్‌లో లింక్ తెరిచినా మీ ఇమెయిల్ నిర్ధారించబడుతుంది, కాబట్టి మీరు ఇక్కడ లాగిన్ చేయవచ్చు.',
+  ],
   linkResent: ['If confirmation is needed, another link has been requested.', 'अगर पुष्टि ज़रूरी है, तो नया लिंक भेजने का अनुरोध कर दिया गया है।', 'నిర్ధారణ అవసరమైతే, మరో లింక్‌ను పంపమని అభ్యర్థించాము.'],
   resendFailed: ['Could not resend the confirmation:', 'पुष्टि ईमेल दोबारा नहीं भेजा जा सका:', 'నిర్ధారణ ఇమెయిల్‌ను మళ్లీ పంపలేకపోయాము:'],
   sending: ['Sending...', 'भेजा जा रहा है...', 'పంపుతోంది...'],
@@ -69,7 +75,11 @@ const translations = {
   // Supabase's answers; the English repeats Supabase's own wording.
   invalidCredentials: ['Invalid login credentials', 'ईमेल या पासवर्ड गलत है।', 'ఇమెయిల్ లేదా పాస్‌వర్డ్ తప్పుగా ఉంది.'],
   emailNotConfirmed: ['Email not confirmed', 'ईमेल की पुष्टि अभी नहीं हुई है।', 'ఇమెయిల్ ఇంకా నిర్ధారించబడలేదు.'],
-  userExists: ['User already registered', 'इस ईमेल से पहले ही अकाउंट बना हुआ है।', 'ఈ ఇమెయిల్‌తో ఇప్పటికే ఖాతా ఉంది.'],
+  userExists: [
+    'An account with this email already exists. Log in instead.',
+    'इस ईमेल से पहले ही अकाउंट बना हुआ है। कृपया लॉग इन करें।',
+    'ఈ ఇమెయిల్‌తో ఇప్పటికే ఖాతా ఉంది. దయచేసి లాగిన్ చేయండి.',
+  ],
   emailRateLimit: [
     'Too many emails have been sent in the past hour. Please wait an hour and try again.',
     'पिछले एक घंटे में बहुत सारे ईमेल भेजे गए हैं। कृपया एक घंटे बाद फिर से कोशिश करें।',

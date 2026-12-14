@@ -3,7 +3,9 @@ import { Link } from 'react-router'
 import { errorMessage, fetchRecommendations } from '../api.ts'
 import AccountPage from '../components/AccountPage.tsx'
 import AudioBriefing from '../components/AudioBriefing.tsx'
+import EmailBriefingButton from '../components/EmailBriefingButton.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
+import { useBriefingEmailStatus } from '../briefingEmail.ts'
 import { hasInterests, parsePreferences, type Preferences } from '../preferences.ts'
 import type { RecommendationsResponse } from '../types.ts'
 
@@ -14,16 +16,23 @@ const DAYS: Record<Preferences['emailDays'], string> = {
 }
 
 export default function BriefingPage() {
+  const emailStatus = useBriefingEmailStatus()
+  // Until the server has answered, the button stays usable; its own request explains any problem.
+  const emailConfigured = emailStatus?.configured !== false
   return (
     <AccountPage title="Your Briefing">
-      {(_user, profile) => {
+      {(user, profile) => {
         const preferences = parsePreferences(profile?.preferences)
         return (
           <>
-            <Alert kind="warning">Email delivery requires a configured email service and scheduler.</Alert>
+            {!emailConfigured && (
+              <Alert kind="warning">
+                Briefing emails aren’t set up on this server yet. Follow “Set up briefing emails” in the README.
+              </Alert>
+            )}
             <dl className="details">
               <div>
-                <dt>Email preference</dt>
+                <dt>Daily email</dt>
                 <dd>{preferences ? (preferences.dailyEmail ? 'On' : 'Off') : 'Not set'}</dd>
               </div>
               <div>
@@ -31,10 +40,20 @@ export default function BriefingPage() {
                 <dd>{preferences ? `${DAYS[preferences.emailDays]} at ${preferences.emailTime} ${preferences.emailTimeZone || '(time zone not set)'}` : 'Not set'}</dd>
               </div>
             </dl>
+            {preferences?.dailyEmail && emailStatus?.configured && (
+              emailStatus.dailyEmails ? (
+                <p className="field-help briefing-note">
+                  The API server sends it within 15 minutes after that time, as long as it is running then.
+                </p>
+              ) : (
+                <Alert kind="warning">This server isn’t sending the daily emails right now. Check its console.</Alert>
+              )
+            )}
+            <EmailBriefingButton email={user.email ?? ''} configured={emailConfigured} />
+            <Link to="/briefing/preview" className="button button-ghost">Preview today’s briefing</Link>
             <Link to="/welcome" state={{ from: '/briefing', step: 'updates' }} className="button button-ghost">
               Edit email preferences
             </Link>
-            <Link to="/briefing/preview" className="button">Preview today’s briefing</Link>
           </>
         )
       }}
@@ -100,15 +119,19 @@ function Preview({ preferences }: { preferences: Preferences }) {
 }
 
 export function BriefingPreviewPage() {
+  const emailStatus = useBriefingEmailStatus()
   return (
     <AccountPage title="Today’s briefing preview">
-      {(_user, profile) => {
+      {(user, profile) => {
         const preferences = parsePreferences(profile?.preferences)
         return (
           <>
             <p className="caption">Up to five personalized headlines from the last 24 hours. This is a live preview, not a sent email.</p>
             {preferences && hasInterests(preferences) ? (
-              <Preview preferences={preferences} />
+              <>
+                <Preview preferences={preferences} />
+                {emailStatus?.configured && <EmailBriefingButton email={user.email ?? ''} configured />}
+              </>
             ) : (
               <Alert kind="warning">Choose a section, topic, or city to see your personalized preview.</Alert>
             )}

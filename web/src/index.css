@@ -2707,6 +2707,17 @@ a.button {
   margin-top: 0.25rem;
 }
 
+/* Your Briefing: the button that emails the briefing, with the address it goes to and the result. */
+.briefing-email {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.briefing-email .field-help,
+.briefing-note {
+  margin: 0;
+}
+
 /* Preferences (welcome) page */
 
 .visually-hidden {
