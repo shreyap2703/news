@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { errorMessage, fetchCategories, fetchNews, type NewsQuery } from '../api.ts'
 import { useAuth } from '../auth.ts'
@@ -22,6 +22,8 @@ interface LoadedNews {
   version: number
 }
 
+const feedScrollPositions = new Map<string, number>()
+
 export default function NewsPage() {
   // Read once, so a page reload comes back to the section and filters chosen before it.
   const [savedFilters] = useState(loadFilters)
@@ -43,6 +45,18 @@ export default function NewsPage() {
   const { menuOpen, closeMenu } = useBriefingSettingsMenu()
   const { profile } = useAuth()
   const [layout, setLayout] = useFeedLayout()
+  const captureScroll = useRef(false)
+
+  useLayoutEffect(() => {
+    const key = location.key
+    captureScroll.current = !feedScrollPositions.has(key)
+    const recordPosition = () => {
+      if (captureScroll.current) feedScrollPositions.set(key, window.scrollY)
+    }
+    window.addEventListener('scroll', recordPosition, { passive: true })
+    recordPosition()
+    return () => window.removeEventListener('scroll', recordPosition)
+  }, [location.key])
 
   // Signed-in readers see the sections they chose on the welcome page first, and open on the first of them.
   const savedPreferences = profile.status === 'ready' ? profile.profile?.preferences : null
@@ -76,11 +90,17 @@ export default function NewsPage() {
       setSubmittedSearch(next)
       setQuery((current) => current.refresh ? { ...current, refresh: false } : current)
       setSearchVersion((value) => value + 1)
+      if (next !== searchFrom(location.state)) {
+        navigate(
+          { pathname: location.pathname, search: location.search, hash: location.hash },
+          { replace: true, state: { ...location.state, search: next } },
+        )
+      }
     }
 
     window.addEventListener('news-search', handleSearchFromNav)
     return () => window.removeEventListener('news-search', handleSearchFromNav)
-  }, [])
+  }, [location, navigate])
 
   useEffect(() => {
     if (!category) return
@@ -114,6 +134,16 @@ export default function NewsPage() {
       (submittedSearch || '') !== (settledQuery.search || '') ||
       Boolean(query.refresh) !== Boolean(settledQuery.refresh) ||
       refreshVersion !== settledRefreshVersion)
+
+  useLayoutEffect(() => {
+    if (!news || loading) return
+    const savedPosition = feedScrollPositions.get(location.key)
+    if (savedPosition === undefined) return
+    window.scrollTo(0, savedPosition)
+    feedScrollPositions.delete(location.key)
+    captureScroll.current = true
+  }, [location.key, loading, news])
+
   const showNewsError = !loading && newsError !== null
   const newerNews = useNewStories(
     news?.data ?? null,

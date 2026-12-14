@@ -1,4 +1,3 @@
-import { Link, useLocation } from 'react-router'
 import { useAuth } from '../auth.ts'
 import { useLanguage } from '../language.ts'
 import type { Article } from '../types.ts'
@@ -31,11 +30,7 @@ function SignedInFeedback({ userId, article }: { userId: string; article: Articl
 
 export default function StoryFeedbackActions({ article }: { article: Article }) {
   const { loading, user } = useAuth()
-  const { t } = useLanguage()
-  const location = useLocation()
   if (loading) return null
-  if (!user) {
-    return <Link to="/login" state={{ from: location.pathname }} className="text-link">{t('loginToPersonalize')}</Link>
-  }
+  if (!user) return null
   return <SignedInFeedback key={user.id} userId={user.id} article={article} />
 }

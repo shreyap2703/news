@@ -455,6 +455,8 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
   article.
 - Supabase Auth stores account passwords (hashed) and issues the session, which the browser keeps in local storage.
   Profiles live in the Supabase `profiles` table, and Row Level Security limits each user to their own row.
+- Recent searches are stored in the browser's local storage on this device, not synced to an account. Use the search
+  dropdown to remove individual searches or clear all of them.
 - This project runs locally. Public hosting requires deploying it to a hosting provider and configuring any required
   secrets there.
 

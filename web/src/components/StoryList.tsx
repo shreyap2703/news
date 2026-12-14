@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { AskAiButton, AskAiPanel } from './AskAi.tsx'
 import { fetchStoryImage } from '../api.ts'
 import { useLanguage } from '../language.ts'
 import { formatPublished } from '../published.ts'
@@ -36,10 +37,13 @@ function StoryListItem<T extends Article>({ article, renderTag, renderActions }:
   renderTag?: (article: T) => ReactNode
   renderActions?: (article: T) => ReactNode
 }) {
-  const { language } = useLanguage()
+  const { language, t } = useLanguage()
   const itemRef = useRef<HTMLLIElement>(null)
+  const askButtonRef = useRef<HTMLButtonElement>(null)
+  const askPanelId = useId()
   const [found, setFound] = useState(() => article.imageUrl || foundPictures.get(article.url))
   const [broken, setBroken] = useState<string | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
   // Times the server was still reading the page; each one asks again a little later.
   const [pendingTries, setPendingTries] = useState(0)
 
@@ -96,10 +100,29 @@ function StoryListItem<T extends Article>({ article, renderTag, renderActions }:
         {article.context && <p className="story-list-context" lang={article.language}>{article.context}</p>}
         {article.url && (
           <div className="story-list-actions">
+            <a className="story-link" href={article.url} target="_blank" rel="noopener noreferrer">
+              {t('openOriginal')} <span aria-hidden="true">↗</span>
+            </a>
+            <AskAiButton
+              ref={askButtonRef}
+              expanded={chatOpen}
+              panelId={askPanelId}
+              onToggle={() => setChatOpen((open) => !open)}
+            />
             <SaveStoryButton article={shown} />
             <ShareStory article={shown} loading={false} />
             {renderActions?.(article)}
           </div>
+        )}
+        {chatOpen && (
+          <AskAiPanel
+            id={askPanelId}
+            article={article}
+            onClose={() => {
+              setChatOpen(false)
+              askButtonRef.current?.focus()
+            }}
+          />
         )}
       </div>
     </li>

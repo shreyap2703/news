@@ -1,6 +1,6 @@
 import { hyphenateSync } from 'hyphen/en'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { errorMessage, translateStory } from '../api.ts'
 import { useLanguage } from '../language.ts'
 import type { Article } from '../types.ts'
@@ -83,9 +83,13 @@ interface StoryCarouselProps<T extends Article> {
   renderActions?: (article: T) => ReactNode
 }
 
+const openedStories = new Map<string, string>()
+
 export default function StoryCarousel<T extends Article>({ articles, renderTag, renderActions, snapshot = false }: StoryCarouselProps<T>) {
   const { language, t } = useLanguage()
-  const [index, setIndex] = useState(0)
+  const location = useLocation()
+  const [index, setIndex] = useState(() => Math.max(0, articles.findIndex((article) => article.url === openedStories.get(location.key))))
+  const previousArticles = useRef(articles)
   // Story URL -> the story with its combined summary, or null when none could be built.
   const [summaries, setSummaries] = useState<Partial<Record<string, Article | null>>>({})
   // Image URLs that failed to load, so the card drops the empty picture frame instead of showing a broken image.
@@ -103,7 +107,10 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
   const pictureTop = usePictureOffset(card)
   const total = articles.length
   useEffect(() => {
-    setIndex(0)
+    if (previousArticles.current !== articles) {
+      previousArticles.current = articles
+      setIndex(0)
+    }
   }, [articles])
 
   const current = index < total ? index : 0
@@ -204,7 +211,8 @@ export default function StoryCarousel<T extends Article>({ articles, renderTag, 
         ) : (
           <h3 className="story-title" lang={translation ? language : article.language}>
             {!snapshot && article.url ? (
-              <Link className="story-title-link" to={readerPath(article)} state={{ article: shown }}>{title}</Link>
+              <Link className="story-title-link" to={readerPath(article)} state={{ article: shown }}
+                onClick={() => openedStories.set(location.key, article.url)}>{title}</Link>
             ) : title}
           </h3>
         )}
