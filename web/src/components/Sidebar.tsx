@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { BRIEFING_SETTINGS_ID } from '../briefingMenu.ts'
 import { HEADLINE_LIMIT, LOOK_BACK_OPTIONS } from '../filters.ts'
+import type { FeedLayout } from '../interestFocus.ts'
 import { categoryLabel, useLanguage, type MessageKey } from '../language.ts'
 import { SECTION_ICONS } from '../preferences.ts'
 import type { Category } from '../types.ts'
@@ -34,6 +35,9 @@ interface SidebarProps {
   onCloseMenu: () => void
   /** Shown below the title, before the settings. */
   children?: ReactNode
+  /** The carousel or list switch, on pages that offer both. */
+  layout?: FeedLayout
+  onLayoutChange?: (layout: FeedLayout) => void
 }
 
 export default function Sidebar({
@@ -50,6 +54,8 @@ export default function Sidebar({
   menuOpen,
   onCloseMenu,
   children,
+  layout,
+  onLayoutChange,
 }: SidebarProps) {
   const sidebarRef = useRef<HTMLElement>(null)
   const { language, t } = useLanguage()
@@ -119,6 +125,20 @@ export default function Sidebar({
           onChange={(event) => onLimitChange(Number(event.target.value))}
         />
       </label>
+
+      {layout && onLayoutChange && (
+        <div className="field">
+          <span className="field-label" id={`${BRIEFING_SETTINGS_ID}-layout`}>Show stories</span>
+          <div className="feed-toggle sidebar-layout" role="group" aria-labelledby={`${BRIEFING_SETTINGS_ID}-layout`}>
+            {(['carousel', 'list'] as const).map((item) => (
+              <button key={item} type="button" className="button button-ghost button-small" aria-pressed={layout === item}
+                onClick={() => onLayoutChange(item)}>
+                {item === 'carousel' ? 'One at a time' : 'List'}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <button type="button" className="button button-block" onClick={onRefresh}>
         {refreshLabel === 'Refresh headlines' ? t('refresh') : refreshLabel === 'Refresh recommendations' ? t('refreshRecommendations') : refreshLabel}

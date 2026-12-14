@@ -85,6 +85,10 @@ export function fetchStorySummary(url: string, signal?: AbortSignal): Promise<Ar
   return request<Article>(`/api/news/summary?${new URLSearchParams({ url })}`, { signal })
 }
 
+export function fetchStoryImage(url: string, signal?: AbortSignal): Promise<{ imageUrl: string; pending: boolean }> {
+  return request<{ imageUrl: string; pending: boolean }>(`/api/news/image?${new URLSearchParams({ url })}`, { signal })
+}
+
 export function fetchStoryTimeline(url: string, signal?: AbortSignal): Promise<Article[]> {
   return request<Article[]>(`/api/news/timeline?${new URLSearchParams({ url })}`, { signal })
 }

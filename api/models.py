@@ -19,6 +19,11 @@ class Category(ApiModel):
     label: str
 
 
+class StoryImage(ApiModel):
+    image_url: str = Field(default="", description="The story's picture, or \"\" when it has none.")
+    pending: bool = Field(default=False, description="The page is still being read; ask again shortly.")
+
+
 class Article(ApiModel):
     title: str
     source: str

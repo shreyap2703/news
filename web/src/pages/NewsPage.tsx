@@ -7,10 +7,14 @@ import Sidebar from '../components/Sidebar.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
 import StoryCarousel from '../components/StoryCarousel.tsx'
 import StoryFeedbackActions from '../components/StoryFeedbackActions.tsx'
+import StoryList from '../components/StoryList.tsx'
 import { loadFilters, saveFilters, searchFrom } from '../filters.ts'
 import { categoryLabel, useLanguage } from '../language.ts'
 import { orderSections, parsePreferences } from '../preferences.ts'
-import type { Category, NewsResponse } from '../types.ts'
+import { useFeedLayout } from '../storyFilters.ts'
+import NewStoriesNotice from '../components/NewStoriesNotice.tsx'
+import { useNewStories } from '../newStories.ts'
+import type { Article, Category, NewsResponse } from '../types.ts'
 
 interface LoadedNews {
   data: NewsResponse
@@ -38,6 +42,7 @@ export default function NewsPage() {
   const [settledQuery, setSettledQuery] = useState<NewsQuery | null>(null)
   const { menuOpen, closeMenu } = useBriefingSettingsMenu()
   const { profile } = useAuth()
+  const [layout, setLayout] = useFeedLayout()
 
   // Signed-in readers see the sections they chose on the welcome page first, and open on the first of them.
   const savedPreferences = profile.status === 'ready' ? profile.profile?.preferences : null
@@ -110,6 +115,13 @@ export default function NewsPage() {
       Boolean(query.refresh) !== Boolean(settledQuery.refresh) ||
       refreshVersion !== settledRefreshVersion)
   const showNewsError = !loading && newsError !== null
+  const newerNews = useNewStories(
+    news?.data ?? null,
+    loading || showNewsError || !settledQuery ? null : (signal) => fetchNews({ ...settledQuery, refresh: false }, signal),
+  )
+  const showNewerNews = () => {
+    if (newerNews) setNews((previous) => ({ data: newerNews, version: (previous?.version ?? 0) + 1 }))
+  }
   const updateQuery = (changes: Partial<Omit<NewsQuery, 'refresh'>>) =>
     setQuery((current) => ({ ...current, ...changes, refresh: false }))
 
@@ -142,6 +154,8 @@ export default function NewsPage() {
     ? `${t('latestOn')} ${activeSearch}`
     : `${news ? categoryLabel(language, news.data.category.id, news.data.category.label) : ''}\u00a0— ${t('latest')}`
 
+  const renderActions = (article: Article) => <StoryFeedbackActions article={article} />
+
   return (
     <div className="dashboard">
       {menuOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={closeMenu} />}
@@ -156,6 +170,8 @@ export default function NewsPage() {
         onRefresh={refresh}
         menuOpen={menuOpen}
         onCloseMenu={closeMenu}
+        layout={layout}
+        onLayoutChange={setLayout}
       />
 
       <main className="main" inert={menuOpen}>
@@ -165,7 +181,7 @@ export default function NewsPage() {
           </div>
           <h1>The Daily Pulse</h1>
         </header>
-        <p className="caption">A global news and AI intelligence dashboard · headlines refreshed every 10 minutes</p>
+        <p className="caption">A global news and AI intelligence dashboard · headlines refreshed every 5 minutes</p>
 
         {categoriesError && <Alert kind="error">{t('categoryError')} {categoriesError}</Alert>}
         {loading && <Spinner label={t('gathering')} />}
@@ -173,6 +189,7 @@ export default function NewsPage() {
 
         {news && !showNewsError && (
           <section className={loading ? 'results is-loading' : 'results'} aria-busy={loading}>
+            {newerNews && <NewStoriesNotice onShow={showNewerNews} />}
             {news.data.usingFallback && !activeSearch && news.data.articles.length > 0 && (
               <p className="caption">{t('backup')}</p>
             )}
@@ -187,8 +204,12 @@ export default function NewsPage() {
             ) : (
               <>
                 <h2 className="section-title">{sectionTitle}</h2>
-                <StoryCarousel key={`${news.data.category.id}-${news.data.hours}`} articles={news.data.articles}
-                  renderActions={(article) => <StoryFeedbackActions article={article} />} />
+                {layout === 'list' ? (
+                  <StoryList articles={news.data.articles} renderActions={renderActions} />
+                ) : (
+                  <StoryCarousel key={`${news.data.category.id}-${news.data.hours}`}
+                    articles={news.data.articles} renderActions={renderActions} />
+                )}
               </>
             )}
           </section>

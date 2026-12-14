@@ -1,5 +1,6 @@
 """Scheduled, opt-in briefing delivery and signed unsubscribe links."""
 
+import argparse
 import hashlib
 import hmac
 import html
@@ -143,6 +144,10 @@ def _message(user_id: str, email: str, preferences: dict, day: str, origin: str,
     if not articles:
         raise ValueError("No matching headlines for a scheduled briefing.")
     unsubscribe_url = f"{origin}/api/briefing/unsubscribe?{urlencode({'token': make_unsubscribe_token(user_id, secret)})}"
+    return _compose(articles, email, day, sender, unsubscribe_url)
+
+
+def _compose(articles, email: str, day: str, sender: str, unsubscribe_url: str | None) -> dict:
     items = []
     text = []
     for article in articles:
@@ -152,16 +157,41 @@ def _message(user_id: str, email: str, preferences: dict, day: str, origin: str,
         items.append(f'<li><a href="{html.escape(article.url, quote=True)}">{html.escape(article.title)}</a> '
                      f'({html.escape(article.source)})</li>')
         text.append(f"{article.title} ({article.source})\n{article.url}")
-    safe_unsubscribe = html.escape(unsubscribe_url, quote=True)
-    return {
+    body = {
         "from": sender,
         "to": [email],
         "subject": f"Your Daily Pulse briefing - {day}",
-        "html": f"<h1>Your Daily Pulse briefing</h1><p>Your personalized headlines from the past 24 hours.</p>"
-                f"<ol>{''.join(items)}</ol><p><a href=\"{safe_unsubscribe}\">Unsubscribe</a></p>",
-        "text": "Your Daily Pulse briefing\n\n" + "\n\n".join(text) + f"\n\nUnsubscribe: {unsubscribe_url}",
-        "headers": {"List-Unsubscribe": f"<{unsubscribe_url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
+        "html": "<h1>Your Daily Pulse briefing</h1><p>Your personalized headlines from the past 24 hours.</p>"
+                f"<ol>{''.join(items)}</ol>",
+        "text": "Your Daily Pulse briefing\n\n" + "\n\n".join(text),
     }
+    if unsubscribe_url:
+        safe_unsubscribe = html.escape(unsubscribe_url, quote=True)
+        body["html"] += f"<p><a href=\"{safe_unsubscribe}\">Unsubscribe</a></p>"
+        body["text"] += f"\n\nUnsubscribe: {unsubscribe_url}"
+        body["headers"] = {"List-Unsubscribe": f"<{unsubscribe_url}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+    return body
+
+
+# Resend's shared test sender; it delivers only to the email address of the Resend account that owns the API key.
+TEST_SENDER = "Daily Pulse <onboarding@resend.dev>"
+
+
+def send_test(email: str, sections: list[str], topics: list[str], cities: list[str]) -> str:
+    """Send one briefing to ``email`` now, without Supabase or a schedule. Returns Resend's email id."""
+    resend_key = _required("RESEND_API_KEY")
+    sender = os.environ.get("BRIEFING_FROM", "").strip() or TEST_SENDER
+    articles, _backup = recommend(sections, topics, cities, [], [], 24, 5)
+    if not articles:
+        raise ValueError("No headlines matched those interests in the past 24 hours. Try other sections or topics.")
+    day = datetime.now().date().isoformat()
+    body = _compose(articles, email, day, sender, None)
+    body["subject"] = f"[Test] {body['subject']}"
+    response = requests.post("https://api.resend.com/emails", json=body,
+                             headers={"Authorization": f"Bearer {resend_key}"}, timeout=TIMEOUT)
+    if not response.ok:
+        raise ValueError(f"Resend refused the email ({response.status_code}): {response.text}")
+    return str(response.json().get("id", ""))
 
 
 def _recipients(config: SupabaseConfig):
@@ -229,8 +259,26 @@ def run(now: datetime | None = None) -> int:
     return 1 if failed else 0
 
 
+def _list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    if len(sys.argv) > 1:
+        parser = argparse.ArgumentParser(description="Send one test briefing now, without Supabase or a schedule.")
+        parser.add_argument("--test-to", required=True, metavar="EMAIL", help="where to send the test briefing")
+        parser.add_argument("--sections", default="world,india", help="comma-separated section ids")
+        parser.add_argument("--topics", default="", help="comma-separated topics to follow")
+        parser.add_argument("--cities", default="", help="comma-separated cities")
+        args = parser.parse_args()
+        try:
+            email_id = send_test(args.test_to, _list(args.sections), _list(args.topics), _list(args.cities))
+        except (requests.RequestException, ValueError, NoInterestsError) as exc:
+            print(f"Test briefing not sent: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Test briefing sent to {args.test_to} (Resend id {email_id}).")
+        return
     try:
         sys.exit(run())
     except (requests.RequestException, ValueError):

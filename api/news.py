@@ -27,7 +27,7 @@ from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NewConnection
 from urllib3.util import Retry
 from urllib3.util.ssl_ import create_urllib3_context
 
-from .models import Article, Category, TrendingArticle
+from .models import Article, Category, StoryImage, TrendingArticle
 from .summarizer import clean_text, headline_keywords, headline_similarity, headline_terms, normalize, pick_summary, summarize_coverage
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,11 @@ BING_PAGES = 3
 # Google News' own endpoint for turning an article link into the publisher URL it redirects to.
 GOOGLE_NEWS_DECODE_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 REQUEST_TIMEOUT_SECONDS = 20
-CACHE_TTL_SECONDS = 600
+CACHE_TTL_SECONDS = 300
+# After that, live headlines are still served at once for this long while a fresh copy is fetched in the background, so
+# a reader does not wait for every feed to be read again.
+STALE_CACHE_SECONDS = 30 * 60
+REFRESH_WORKERS = 4
 # Retry the live feed sooner when it was unavailable.
 FALLBACK_CACHE_TTL_SECONDS = 60
 NEWSAPI_BASE_URL = "https://newsapi.org/v2"
@@ -53,6 +57,8 @@ STORY_SOURCES_DEADLINE_SECONDS = 15
 STORY_SOURCES_GRACE_SECONDS = 15
 # How long a question waits for its article's page; after that it is answered from the headline and summary.
 QUESTION_PAGE_DEADLINE_SECONDS = 20
+# A list's picture is only decoration, so a slow page is not waited for as long.
+STORY_IMAGE_DEADLINE_SECONDS = 10
 SUMMARY_WORKERS = 4
 # Some publishers answer with HTTP 429 when several requests arrive at once.
 MAX_REQUESTS_PER_PUBLISHER = 2
@@ -137,10 +143,9 @@ CATEGORIES = (
         ),
     ),
     NewsCategory(
-        "ipl",
-        "IPL",
-        "Indian Premier League cricket",
-        # Cricket feeds; only IPL headlines are kept (see _category_title_matches).
+        "cricket",
+        "Cricket",
+        "cricket news",
         (
             ("ESPNcricinfo", "https://www.espncricinfo.com/rss/content/story/feeds/0.xml"),
             ("Times of India", "https://timesofindia.indiatimes.com/rssfeeds/54829575.cms"),
@@ -408,6 +413,9 @@ def _session() -> requests.Session:
 _cache: dict[tuple[str, int, str], tuple[float, NewsResult]] = {}
 _cache_lock = threading.Lock()
 _cache_generation = 0
+_refresh_pool = ThreadPoolExecutor(max_workers=REFRESH_WORKERS, thread_name_prefix="headline-refresh")
+# Cache keys being fetched again in the background.
+_refreshing: set[tuple[str, int, str]] = set()
 
 # Page lookups run in their own pool: a story summary waits for several of them, so sharing one pool could deadlock.
 _page_lookups: _LookupCache[ArticleDetails] = _LookupCache(
@@ -439,7 +447,11 @@ def get_news(
     category: NewsCategory, hours: int, limit: int, refresh: bool = False, search: Optional[str] = None,
     deduplicate: bool = True,
 ) -> NewsResult:
-    """Return up to ``limit`` headlines, served from cache for up to 10 minutes unless ``refresh`` is set."""
+    """Return up to ``limit`` headlines, served from cache for up to 5 minutes unless ``refresh`` is set.
+
+    Live headlines up to STALE_CACHE_SECONDS past that are still returned at once while they are fetched again in the
+    background.
+    """
     if refresh:
         clear_cache()
     key = (category.id, hours, (search or '').strip().lower())
@@ -447,23 +459,60 @@ def get_news(
         generation = _cache_generation
         cached = _cache.get(key)
 
-    if cached is not None and cached[0] > time.monotonic():
+    now = time.monotonic()
+    if cached is not None and cached[0] > now:
         result = cached[1]
+    elif cached is not None and not cached[1].using_fallback and cached[0] + STALE_CACHE_SECONDS > now:
+        result = cached[1]
+        _refresh_in_background(key, category, hours, search, limit)
     else:
-        live_articles = fetch_news_articles(category, hours, search=search, limit=limit)
-        if live_articles:
-            result, ttl = NewsResult(tuple(live_articles), using_fallback=False), CACHE_TTL_SECONDS
-        else:
-            fallback = () if search and search.strip() else FALLBACK_HEADLINES.get(category.id, ())
-            result = NewsResult(fallback, using_fallback=True)
-            ttl = FALLBACK_CACHE_TTL_SECONDS
-        with _cache_lock:
-            if generation == _cache_generation:
-                _cache[key] = (time.monotonic() + ttl, result)
+        result = _load_news(key, generation, category, hours, search, limit)
 
     articles = tuple(_deduplicate_stories(result.articles, limit) if deduplicate else result.articles[:limit])
     _remember_listed(articles, live=not result.using_fallback)
     return NewsResult(articles, result.using_fallback)
+
+
+def _load_news(
+    key: tuple[str, int, str], generation: int, category: NewsCategory, hours: int, search: Optional[str], limit: int,
+) -> NewsResult:
+    live_articles = fetch_news_articles(category, hours, search=search, limit=limit)
+    if live_articles:
+        result, ttl = NewsResult(tuple(live_articles), using_fallback=False), CACHE_TTL_SECONDS
+    else:
+        fallback = () if search and search.strip() else FALLBACK_HEADLINES.get(category.id, ())
+        result = NewsResult(fallback, using_fallback=True)
+        ttl = FALLBACK_CACHE_TTL_SECONDS
+    with _cache_lock:
+        if generation == _cache_generation:
+            _cache[key] = (time.monotonic() + ttl, result)
+    return result
+
+
+def _refresh_in_background(
+    key: tuple[str, int, str], category: NewsCategory, hours: int, search: Optional[str], limit: int,
+) -> None:
+    with _cache_lock:
+        if key in _refreshing:
+            return
+        _refreshing.add(key)
+        generation = _cache_generation
+
+    def refresh() -> None:
+        try:
+            live_articles = fetch_news_articles(category, hours, search=search, limit=limit)
+            # When the feeds are unavailable, the older live headlines are kept rather than replaced by backups.
+            if live_articles:
+                with _cache_lock:
+                    if generation == _cache_generation:
+                        _cache[key] = (time.monotonic() + CACHE_TTL_SECONDS, NewsResult(tuple(live_articles), False))
+        except Exception:
+            logger.exception("Could not refresh the headlines for %s", key)
+        finally:
+            with _cache_lock:
+                _refreshing.discard(key)
+
+    _refresh_pool.submit(refresh)
 
 
 def get_trending(hours: int, limit: int, refresh: bool = False) -> TrendingResult:
@@ -599,6 +648,26 @@ def get_story_summary(article_url: str) -> Optional[Article]:
     if not live:
         return article
     return _story_summaries.get(article_url, _summarize_story, article).result().article
+
+
+def get_story_image(article_url: str) -> Optional[StoryImage]:
+    """Return the picture for a listed story, read from its own page if the feed had none, or None if it is not listed.
+
+    The page lookup is shared with the story's summary, so opening the story afterwards does not read it again. A page
+    still being read after STORY_IMAGE_DEADLINE_SECONDS is reported as pending, so the client can ask again.
+    """
+    with _listed_articles_lock:
+        entry = _listed_articles.get(article_url)
+    if entry is None:
+        return None
+    article, live = entry
+    if article.image_url or not live:
+        return StoryImage(image_url=article.image_url)
+    lookup = _page_lookups.get(article_url, _read_article_page, article_url, article.title)
+    wait((lookup,), timeout=STORY_IMAGE_DEADLINE_SECONDS)
+    if not lookup.done():
+        return StoryImage(pending=True)
+    return StoryImage(image_url=lookup.result().image_url)
 
 
 def get_story_timeline(article_url: str) -> Optional[list[Article]]:
@@ -1293,10 +1362,7 @@ def fetch_publisher_feeds(category: NewsCategory, hours: int, search: Optional[s
             published = _parse_iso8601(article.published)
             if published is None or published < cutoff:
                 continue
-            if search and search.strip():
-                if not _matches_search(f"{article.title} {article.context}", search):
-                    continue
-            elif not _category_title_matches(category, article.title):
+            if search and search.strip() and not _matches_search(f"{article.title} {article.context}", search):
                 continue
             articles.append(article)
     articles.sort(key=lambda article: article.published, reverse=True)
@@ -1436,8 +1502,6 @@ def _fetch_newsapi_articles(category: NewsCategory, hours: int, search: Optional
             continue
         if search and not _matches_search(title, search):
             continue
-        if not search and not _category_title_matches(category, title):
-            continue
         published = item.get("publishedAt") or ""
         published_at = _parse_iso8601(published)
         if published_at is None or published_at.tzinfo is None or published_at < cutoff:
@@ -1497,34 +1561,3 @@ def _matches_search(text: str, search: Optional[str]) -> bool:
         if not re.search(rf"(?<!\w){re.escape(token)}(?!\w)", haystack):
             return False
     return True
-
-
-def _category_title_matches(category: NewsCategory, title: str) -> bool:
-    if category.id != 'ipl':
-        return True
-    text = (title or '').lower()
-    tokens = (
-        r'\bipl\b',
-        r'\bindian premier league\b',
-        r'\bmumbai indians\b',
-        r'\bchennai super kings\b',
-        r'\broyal challengers bangalore\b',
-        r'\bgujarat titans\b',
-        r'\bkolkata knight riders\b',
-        r'\brajasthan royals\b',
-        r'\bdelhi capitals\b',
-        r'\bpunjab kings\b',
-        r'\bsunrisers hyderabad\b',
-        r'\broyal challengers\b',
-        r'(?<![a-z])rcb(?![a-z])',
-        r'(?<![a-z])csk(?![a-z])',
-        r'(?<![a-z])mi(?![a-z])',
-        r'(?<![a-z])kkr(?![a-z])',
-        r'(?<![a-z])srh(?![a-z])',
-        r'(?<![a-z])dc(?![a-z])',
-        r'(?<![a-z])rr(?![a-z])',
-        r'(?<![a-z])pbks(?![a-z])',
-        r'(?<![a-z])gt(?![a-z])',
-        r'(?<![a-z])lsg(?![a-z])',
-    )
-    return any(re.search(pattern, text) for pattern in tokens)

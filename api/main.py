@@ -27,6 +27,7 @@ from .models import (
     MAX_LOOKBACK_HOURS,
     NewsResponse,
     RecommendationsResponse,
+    StoryImage,
     TrendingResponse,
     TranslationRequest,
     TranslationResponse,
@@ -38,6 +39,7 @@ from .news import (
     clear_cache,
     get_article_for_questions,
     get_news,
+    get_story_image,
     get_story_summary,
     get_story_timeline,
     get_trending,
@@ -132,6 +134,17 @@ def read_story_summary(
     if article is None:
         raise HTTPException(status_code=404, detail="Unknown story. Only stories listed by /api/news can be summarized.")
     return article
+
+
+@app.get("/api/news/image")
+def read_story_image(
+    url: Annotated[str, Query(description="Article URL from a recent /api/news response.")],
+) -> StoryImage:
+    """Return a listed story's picture, from its page when the feed had none (Google News items never do)."""
+    image = get_story_image(url)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Unknown story. Only stories listed by /api/news have pictures.")
+    return image
 
 
 @app.get("/api/news/timeline")

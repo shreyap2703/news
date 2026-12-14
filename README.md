@@ -158,6 +158,13 @@ readers see a check-your-email screen and can request another confirmation link.
 confirmation. Supabase's built-in email service is rate-limited and meant for testing; for real use, configure custom
 SMTP and add the public site's URL to Supabase's allowed redirect URLs.
 
+**Forgot password?** on the log in page opens `/forgot-password`, which asks Supabase to email a reset link. The link
+opens `/reset-password` signed in, where the reader chooses a new password (at least 8 characters, typed twice). An
+expired or already-used link shows a message with a way to request another. The link is covered by the
+`http://localhost:5173/**` redirect URL from step 3; the email's wording can be changed under **Authentication →
+Emails → Reset Password** in Supabase. For privacy, the app says the link was sent whether or not the email has an
+account.
+
 The account menu's **Your Briefing** page shows saved email preferences and a live preview of up to five personalized
 headlines from the past 24 hours. Email delivery requires the server and scheduler setup below.
 
@@ -285,6 +292,7 @@ Interactive documentation is available at http://localhost:8000/docs while the A
 | GET    | `/api/news`       | Headlines for a section. Query: `category` (required), `hours` (1–720, default 24), `limit` (1–50, default 30), `q` (optional search term that replaces the section's default topic), `refresh` (`true` clears the cache). Returns `{category, hours, articles, usingFallback}`. |
 | GET    | `/api/trending` | Stories combined across sections. Query: `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Each article includes its section as `category`. |
 | GET    | `/api/news/summary` | One story with a two- or three-sentence summary built from several outlets' coverage (see [Story summaries and images](#story-summaries-and-images)). Query: `url` (an article `url` from a recent `/api/news` or `/api/recommendations` response; other URLs get a 404). Returns the article, with the summary in `context`. |
+| GET    | `/api/news/image` | A listed story's picture, read from its own page when the feed had none (Google News results never do). The list layout asks for it as each row without a picture scrolls into view. Query: `url` (as for `/api/news/summary`). Returns `{ "imageUrl": "...", "pending": false }`: `imageUrl` is `""` when the page has none, and `pending` is `true` (ask again shortly) when the page is still being read after 10 seconds. |
 | POST   | `/api/news/translate` | Translate a recently listed story's headline and summary (summarizing the story first if needed). Body `{"url", "language"}`, where language is `hi` or `te`. Returns `{title, context}`. Requires `NVIDIA_API_KEY`; unlisted stories return 404. |
 | GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; up to 10 cities or states, each searched by the part before a comma), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `city`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
 | POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history", "language"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`, and `language` is `en` (the default: answers in the language of the question), `hi`, or `te`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
@@ -297,17 +305,21 @@ Accounts do not use this API; the browser calls Supabase directly.
 - **Trending** combines stories from the available section feeds. It groups likely duplicate reports and ranks them
   using recency and the number of distinct publisher names reporting the story. This is an estimate based on available
   feeds, not a measure of views, social media activity, popularity, or importance. Live stories take precedence over
-  bundled backup headlines; when no live stories are available, the page identifies any backups.
+  bundled backup headlines; when no live stories are available, the page identifies any backups. Section chips above
+  the stories show only the picked sections (several can be picked; they are kept in the page address).
+- On **Home** and **Trending**, **Show stories** in the *Your briefing* sidebar switches between **One at a time** (the
+  carousel) and **List**. The choice is kept in the browser and shared with **For you**. Each story has **Save** and
+  **Share** in both layouts, and its headline opens the in-app reader (`/read`).
 - Retrieves the latest English headlines from publishers' own RSS feeds, four per section (for example BBC News,
   Al Jazeera, The Guardian, and NPR for world news; The Hindu, Times of India, NDTV, and Indian Express for India;
-  cricket feeds filtered to IPL stories for IPL). The feeds are listed in `CATEGORIES` in `api/news.py`. When none of
+  ESPNcricinfo, Times of India, NDTV Sports, and The Hindu for cricket). The feeds are listed in `CATEGORIES` in `api/news.py`. When none of
   a section's feeds answers, or nothing in them matches, headlines come from the public Google News RSS feed instead.
 - Summarizes each story in about 100–120 words when you open it, combining what several outlets report about it,
   and shows the article's photo (see [Story summaries and images](#story-summaries-and-images)).
 - Answers your questions about a story with **Ask AI**, an NVIDIA model that reads the article: the button sits beside
   **Open the original article**, and the conversation opens below the story (see
   [Set up Ask AI](#set-up-ask-ai-nvidia)).
-- Offers sections for world news, India, IPL cricket, AI/technology, business/economy, science/space,
+- Offers sections for world news, India, cricket, AI/technology, business/economy, science/space,
   politics/geopolitics, sports, and entertainment.
 - Searches topics with the box above the headlines, combining matching publisher feeds with Google News RSS
   (or NewsAPI when configured). If those searches return nothing, Bing News RSS is also tried. Choosing another
@@ -325,8 +337,12 @@ Accounts do not use this API; the browser calls Supabase directly.
   menu: tap ☰ beside the search to slide it open, and tap outside it, ×, or **Refresh headlines** (or press Esc) to
   close it. The **For you** page keeps its settings in the same menu. Tablets and wider screens show the settings as
   before.
-- Caches results for 10 minutes; **Refresh headlines** clears cached headlines and publisher feeds across sections
+- Caches results for 5 minutes; after that, for up to 30 minutes, the last live copy is served at once while a fresh one
+  is fetched in the background. **Refresh headlines** clears cached headlines and publisher feeds across sections
   before fetching again. Publishers may still return the same stories if they have not published updates.
+- While the tab is visible, Home, Trending, and For you check for newer stories every 5 minutes (and straight away
+  when you return to a tab hidden for longer). Rather than swapping the stories while you read, a **New stories
+  available** button appears above them; click it to show the newer stories.
 - Shows bundled backup headlines for sections if the live feed is unreachable, and retries after a minute. Sports
   and Entertainment have no bundled backup headlines, so they show a message when live stories are unavailable.
   Searches also show an empty-results message rather than unrelated backup headlines.
@@ -391,8 +407,7 @@ Remove an interest with its **×**, or add a topic or city with the form below t
 headlines page, and **Refresh recommendations** fetches the stories again.
 
 Above the stories, choose **One at a time** (the carousel) or **List**, and **Best match** (the merged order) or
-**Newest first**; the browser remembers both. **Not interested** on a story hides its source or stops following the
-interest that brought it in. Stories without a picture show a tile with the publisher's name instead.
+**Newest first**; the browser remembers both. Stories without a picture show a tile with the publisher's name instead.
 
 Clicking a story's headline (in the carousel or the list, on any page) opens it inside The Daily Pulse at `/read`:
 the picture, the summary combined from several outlets' coverage, **Ask AI**, save, share, and the story timeline,
