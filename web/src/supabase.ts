@@ -104,6 +104,22 @@ export async function resendSignUpConfirmation(email: string): Promise<void> {
   if (error) throw await toAuthError(error)
 }
 
+/** Emails a link that signs the user in on /reset-password to choose a new password. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  const supabase = await getSupabase()
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    redirectTo: `${window.location.origin}/reset-password`,
+  })
+  if (error) throw await toAuthError(error)
+}
+
+/** Sets a new password for the signed-in user (after opening the reset link). */
+export async function updatePassword(password: string): Promise<void> {
+  const supabase = await getSupabase()
+  const { error } = await supabase.auth.updateUser({ password })
+  if (error) throw await toAuthError(error)
+}
+
 /** Signs out this browser only. That succeeds even if Supabase cannot be reached to revoke the session. */
 export async function logOut(): Promise<void> {
   const supabase = await getSupabase()

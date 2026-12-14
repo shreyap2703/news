@@ -70,8 +70,32 @@ const translations = {
   invalidCredentials: ['Invalid login credentials', 'ईमेल या पासवर्ड गलत है।', 'ఇమెయిల్ లేదా పాస్‌వర్డ్ తప్పుగా ఉంది.'],
   emailNotConfirmed: ['Email not confirmed', 'ईमेल की पुष्टि अभी नहीं हुई है।', 'ఇమెయిల్ ఇంకా నిర్ధారించబడలేదు.'],
   userExists: ['User already registered', 'इस ईमेल से पहले ही अकाउंट बना हुआ है।', 'ఈ ఇమెయిల్‌తో ఇప్పటికే ఖాతా ఉంది.'],
-  emailRateLimit: ['Email rate limit exceeded', 'ईमेल भेजने की सीमा पार हो गई है।', 'ఇమెయిల్ పంపే పరిమితి దాటిపోయింది.'],
+  emailRateLimit: [
+    'Too many emails have been sent in the past hour. Please wait an hour and try again.',
+    'पिछले एक घंटे में बहुत सारे ईमेल भेजे गए हैं। कृपया एक घंटे बाद फिर से कोशिश करें।',
+    'గత గంటలో చాలా ఇమెయిల్‌లు పంపబడ్డాయి. దయచేసి ఒక గంట తర్వాత మళ్లీ ప్రయత్నించండి.',
+  ],
   requestRateLimit: ['Request rate limit reached', 'अनुरोधों की सीमा पूरी हो गई है।', 'అభ్యర్థనల పరిమితిని చేరుకున్నారు.'],
+  samePassword: ['New password should be different from the old password.', 'नया पासवर्ड पुराने पासवर्ड से अलग होना चाहिए।', 'కొత్త పాస్‌వర్డ్ పాత పాస్‌వర్డ్‌కు భిన్నంగా ఉండాలి.'],
+  // Forgot password and choosing a new one. The page fills in {email}.
+  forgotPassword: ['Forgot password?', 'पासवर्ड भूल गए?', 'పాస్‌వర్డ్ మర్చిపోయారా?'],
+  forgotPasswordTitle: ['Reset your password', 'अपना पासवर्ड रीसेट करें', 'మీ పాస్‌వర్డ్‌ను రీసెట్ చేయండి'],
+  forgotPasswordIntro: ['Enter your account email and we’ll send you a link to choose a new password.', 'अपने अकाउंट का ईमेल लिखें, हम नया पासवर्ड चुनने का लिंक भेजेंगे।', 'మీ ఖాతా ఇమెయిల్‌ను నమోదు చేయండి, కొత్త పాస్‌వర్డ్ ఎంచుకోవడానికి లింక్ పంపుతాము.'],
+  sendResetLink: ['Send reset link', 'रीसेट लिंक भेजें', 'రీసెట్ లింక్ పంపండి'],
+  resetLinkSent: ['If an account exists for {email}, a link to reset the password is on its way. Open it on this device.', 'अगर {email} का अकाउंट है, तो पासवर्ड रीसेट करने का लिंक भेजा जा रहा है। इसे इसी डिवाइस पर खोलें।', '{email} కు ఖాతా ఉంటే, పాస్‌వర్డ్ రీసెట్ లింక్ పంపబడుతోంది. దాన్ని ఇదే పరికరంలో తెరవండి.'],
+  rememberedPassword: ['Remembered it?', 'याद आ गया?', 'గుర్తొచ్చిందా?'],
+  newPasswordTitle: ['Choose a new password', 'नया पासवर्ड चुनें', 'కొత్త పాస్‌వర్డ్ ఎంచుకోండి'],
+  newPasswordIntro: ['Enter a new password for your account.', 'अपने अकाउंट के लिए नया पासवर्ड लिखें।', 'మీ ఖాతా కోసం కొత్త పాస్‌వర్డ్‌ను నమోదు చేయండి.'],
+  newPassword: ['New password', 'नया पासवर्ड', 'కొత్త పాస్‌వర్డ్'],
+  confirmPassword: ['Confirm new password', 'नए पासवर्ड की पुष्टि करें', 'కొత్త పాస్‌వర్డ్‌ను నిర్ధారించండి'],
+  passwordsDontMatch: ['The passwords do not match.', 'दोनों पासवर्ड एक जैसे नहीं हैं।', 'పాస్‌వర్డ్‌లు సరిపోలడం లేదు.'],
+  savePassword: ['Save new password', 'नया पासवर्ड सहेजें', 'కొత్త పాస్‌వర్డ్‌ను సేవ్ చేయండి'],
+  savingPassword: ['Saving...', 'सहेजा जा रहा है...', 'సేవ్ చేస్తోంది...'],
+  passwordUpdated: ['Your password has been changed. You are logged in.', 'आपका पासवर्ड बदल दिया गया है। आप लॉग इन हैं।', 'మీ పాస్‌వర్డ్ మార్చబడింది. మీరు లాగిన్ అయ్యారు.'],
+  resetLinkInvalid: ['This reset link is invalid or has expired. Request a new one.', 'यह रीसेट लिंक गलत है या इसकी समय-सीमा खत्म हो गई है। नया लिंक मँगवाएँ।', 'ఈ రీసెట్ లింక్ చెల్లదు లేదా గడువు ముగిసింది. కొత్తది అడగండి.'],
+  requestNewLink: ['Request a new link', 'नया लिंक मँगवाएँ', 'కొత్త లింక్ అడగండి'],
+  continueReading: ['Continue to headlines', 'खबरों पर जाएँ', 'వార్తలకు వెళ్లండి'],
+  newStories: ['New stories available', 'नई खबरें आई हैं', 'కొత్త వార్తలు వచ్చాయి'],
   // The For you page. The page fills in {label}, {list} and {link}.
   recommendedTitle: ['Recommended for you', 'आपके लिए सुझाई गई खबरें', 'మీ కోసం సిఫార్సు చేసిన వార్తలు'],
   recommendationsLoginIntro: ['Log in to see stories picked for you: the sections, topics, and city you chose when you signed up, combined in one feed.', 'अपने लिए चुनी गई खबरें देखने के लिए लॉग इन करें: साइन अप के समय चुने गए अनुभाग, विषय और शहर, एक ही फ़ीड में।', 'మీ కోసం ఎంచుకున్న వార్తలను చూడటానికి లాగిన్ అవ్వండి: సైన్ అప్ చేసినప్పుడు మీరు ఎంచుకున్న విభాగాలు, అంశాలు, నగరం అన్నీ ఒకే ఫీడ్‌లో.'],
@@ -128,7 +152,7 @@ const translations = {
   hours720: ['Last 30 days', 'पिछले 30 दिन', 'గత 30 రోజులు'],
   world: ['Top World News', 'दुनिया की प्रमुख खबरें', 'ప్రపంచ ముఖ్య వార్తలు'],
   india: ['India', 'भारत', 'భారతదేశం'],
-  ipl: ['IPL', 'आईपीएल', 'ఐపీఎల్'],
+  cricket: ['Cricket', 'क्रिकेट', 'క్రికెట్'],
   technology: ['AI & Technology', 'एआई और तकनीक', 'ఏఐ మరియు సాంకేతికత'],
   business: ['Business & Economy', 'व्यापार और अर्थव्यवस्था', 'వ్యాపారం మరియు ఆర్థిక వ్యవస్థ'],
   science: ['Science & Space', 'विज्ञान और अंतरिक्ष', 'విజ్ఞానం మరియు అంతరిక్షం'],
@@ -186,7 +210,7 @@ export function translate(language: AppLanguage, key: MessageKey): string {
 }
 
 const categoryKeys: Record<string, MessageKey> = {
-  world: 'world', india: 'india', ipl: 'ipl', 'ai-technology': 'technology', 'business-economy': 'business',
+  world: 'world', india: 'india', cricket: 'cricket', 'ai-technology': 'technology', 'business-economy': 'business',
   'science-space': 'science', 'politics-geopolitics': 'politics', sports: 'sports', entertainment: 'entertainment',
 }
 

@@ -4,6 +4,7 @@ import AccountDeletedPage from './pages/AccountDeletedPage.tsx'
 import AuthPage from './pages/AuthPage.tsx'
 import BriefingPage, { BriefingPreviewPage } from './pages/BriefingPage.tsx'
 import NewsPage from './pages/NewsPage.tsx'
+import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordResetPages.tsx'
 import ProfilePage from './pages/ProfilePage.tsx'
 import RecommendationsPage from './pages/RecommendationsPage.tsx'
 import SavedStoriesPage from './pages/SavedStoriesPage.tsx'
@@ -25,6 +26,8 @@ export default function App() {
         {/* Keys give each form fresh state when switching between log in and sign up. */}
         <Route path="login" element={<AuthPage key="login" mode="login" />} />
         <Route path="signup" element={<AuthPage key="signup" mode="signup" />} />
+        <Route path="forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="reset-password" element={<ResetPasswordPage />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="account-deleted" element={<AccountDeletedPage />} />
         <Route path="briefing" element={<BriefingPage />} />

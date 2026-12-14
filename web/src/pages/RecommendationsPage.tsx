@@ -3,9 +3,10 @@ import { Link, useSearchParams } from 'react-router'
 import { errorMessage, fetchCategories, fetchRecommendations, type RecommendationsQuery } from '../api.ts'
 import { useAuth } from '../auth.ts'
 import { useBriefingSettingsMenu } from '../briefingMenu.ts'
-import NotInterested from '../components/NotInterested.tsx'
 import Sidebar from '../components/Sidebar.tsx'
+import NewStoriesNotice from '../components/NewStoriesNotice.tsx'
 import { Alert, Spinner } from '../components/Status.tsx'
+import { useNewStories } from '../newStories.ts'
 import StoryCarousel from '../components/StoryCarousel.tsx'
 import StoryList from '../components/StoryList.tsx'
 import type { Json } from '../database.types.ts'
@@ -16,7 +17,6 @@ import {
   focusFromKeys,
   focusKey,
   loadFeedView,
-  reasonKey,
   saveFeedView,
   sortStories,
   type FeedView,
@@ -228,6 +228,10 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
   // Previous stories stay visible (dimmed) while new ones load.
   const loading = settled !== request
   const showError = !loading && error !== null
+  const newerData = useNewStories(
+    data,
+    loading || showError || !settled ? null : (signal) => fetchRecommendations({ ...settled, refresh: false }, signal),
+  )
   const update = (changes: Partial<Pick<typeof settings, 'hours' | 'limit'>>) =>
     setSettings((current) => ({ ...current, ...changes, refresh: false }))
 
@@ -312,27 +316,6 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
     setNewInterest((current) => ({ ...current, text: '' }))
   }
 
-  /** The chip of the interest a story came from, if the reader follows it (topics from feedback are not chips). */
-  const chipFor = (article: RecommendedArticle) => {
-    const key = reasonKey(article.reason, preferences)
-    return key === null ? undefined : chips.find((chip) => focusKey(chip.focus) === key)
-  }
-  const renderActions = (article: RecommendedArticle) => {
-    const chip = chipFor(article)
-    return (
-      <NotInterested
-        source={article.source}
-        interest={chip?.label ?? null}
-        busy={saving}
-        onHideSource={() => {
-          if (!preferences.hiddenSources.includes(article.source)) {
-            void savePreferences({ hiddenSources: [...preferences.hiddenSources, article.source] })
-          }
-        }}
-        onDropInterest={() => chip && removeInterest(chip.focus)}
-      />
-    )
-  }
   const renderTag = (article: RecommendedArticle) => <ReasonTag reason={article.reason} />
 
   if (feedback.status !== 'loading' && !canRecommend) {
@@ -471,6 +454,7 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
 
         {data && !showError && (
           <section className={loading ? 'results is-loading' : 'results'} aria-busy={loading}>
+            {newerData && <NewStoriesNotice onShow={() => setData(newerData)} />}
             {data.usingFallback && <p className="caption">{t('recommendationsBackup')}</p>}
             <h1 className="section-title">{shownLabels.length > 0 ? `${t('recommendedTitle')}: ${shownLabels.join(', ')}` : t('recommendedTitle')}</h1>
             {data.articles.length > 0 && (
@@ -502,13 +486,12 @@ function RecommendationsFeed({ userId, preferences }: { userId: string; preferen
                 {afterLink}
               </Alert>
             ) : view.layout === 'list' ? (
-              <StoryList articles={shownArticles} renderTag={renderTag} renderActions={renderActions} />
+              <StoryList articles={shownArticles} renderTag={renderTag} />
             ) : (
               <StoryCarousel
                 key={`${data.hours}-${view.sort}-${[...settledKeys].join('|') || 'all'}`}
                 articles={shownArticles}
                 renderTag={renderTag}
-                renderActions={renderActions}
               />
             )}
           </section>

@@ -42,7 +42,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 export const SECTION_ICONS: Record<string, string> = {
   world: '🌍',
   india: '🇮🇳',
-  ipl: '🏏',
+  cricket: '🏏',
   'ai-technology': '🤖',
   'business-economy': '💼',
   'science-space': '🚀',
@@ -51,8 +51,7 @@ export const SECTION_ICONS: Record<string, string> = {
   entertainment: '🎬',
 }
 
-// IPL is not offered here: the welcome page lists broad interests only.
-export const HIDDEN_WELCOME_SECTIONS = new Set(['ipl'])
+export const HIDDEN_WELCOME_SECTIONS = new Set<string>()
 
 export const SUGGESTED_TOPICS = ['OpenAI', 'Stock markets', 'ISRO', 'Climate']
 

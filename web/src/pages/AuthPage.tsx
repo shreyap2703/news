@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
-import { errorMessage } from '../api.ts'
 import { MAX_NAME_LENGTH, useAuth } from '../auth.ts'
+import { authErrorText, fieldValidation as validationFor, MIN_PASSWORD_LENGTH } from '../authText.ts'
 import { Alert, Spinner } from '../components/Status.tsx'
-import { useLanguage, type MessageKey } from '../language.ts'
+import { useLanguage } from '../language.ts'
 import { logIn, resendSignUpConfirmation, signUp, supabaseSetupProblem } from '../supabase.ts'
 
 type AuthMode = 'login' | 'signup'
@@ -16,8 +16,6 @@ type SubmitState =
   | { status: 'check-email'; email: string }
 
 type ResendState = { status: 'idle' } | { status: 'sending' } | { status: 'sent' } | { status: 'error'; error: unknown }
-
-const MIN_PASSWORD_LENGTH = 8
 
 const TEXT = {
   login: {
@@ -40,28 +38,9 @@ const TEXT = {
   },
 } as const
 
-// Supabase explains errors in English. The ones readers commonly meet are shown in the chosen language; others, and
-// problems reaching Supabase, keep Supabase's or the app's English message.
-const AUTH_ERRORS: Partial<Record<string, MessageKey>> = {
-  invalid_credentials: 'invalidCredentials',
-  email_not_confirmed: 'emailNotConfirmed',
-  user_already_exists: 'userExists',
-  over_email_send_rate_limit: 'emailRateLimit',
-  over_request_rate_limit: 'requestRateLimit',
-}
-
-function authErrorText(error: unknown, t: (key: MessageKey) => string): string {
-  const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : ''
-  const key = AUTH_ERRORS[code]
-  return key ? t(key) : errorMessage(error)
-}
-
-/** The browser words its messages for invalid fields in its own language, so the form gives them in the page's. */
-function invalidFieldText(input: HTMLInputElement, t: (key: MessageKey) => string): string {
-  if (input.validity.valueMissing) return t('fieldRequired')
-  if (input.validity.typeMismatch) return t('emailInvalid')
-  if (input.validity.tooShort) return t('passwordTooShort').replace('{count}', String(input.minLength))
-  return ''
+/** Router state as an object, so more can be added to it. */
+function asObject(state: unknown): object {
+  return state !== null && typeof state === 'object' ? state : {}
 }
 
 /** The page that sent the user to log in (see ProfilePage), or the headlines. */
@@ -125,12 +104,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
     }
   }
 
-  const fieldValidation = {
-    onInvalid: (event: FormEvent<HTMLInputElement>) =>
-      event.currentTarget.setCustomValidity(invalidFieldText(event.currentTarget, t)),
-    // Once the field changes, the browser checks it again.
-    onInput: (event: FormEvent<HTMLInputElement>) => event.currentTarget.setCustomValidity(''),
-  }
+  const fieldValidation = validationFor(t)
   const [beforeEmail, afterEmail] = t('checkEmail').split('{email}')
 
   return (
@@ -196,9 +170,18 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
                     required
                   />
                 </label>
-                <label className="field">
-                  <span className="field-label">{t('password')}</span>
+                <div className="field">
+                  <div className="field-label-row">
+                    <label htmlFor="auth-password" className="field-label">{t('password')}</label>
+                    {mode === 'login' && (
+                      <Link to="/forgot-password" state={{ ...asObject(location.state), email: email.trim() }}
+                        className="text-link forgot-password-link">
+                        {t('forgotPassword')}
+                      </Link>
+                    )}
+                  </div>
                   <input
+                    id="auth-password"
                     type="password"
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
@@ -210,7 +193,7 @@ export default function AuthPage({ mode }: { mode: AuthMode }) {
                   {mode === 'signup' && (
                     <span className="field-help">{t('passwordHint').replace('{count}', String(MIN_PASSWORD_LENGTH))}</span>
                   )}
-                </label>
+                </div>
 
                 {submit.status === 'error' && <Alert kind="error">{authErrorText(submit.error, t)}</Alert>}
 
