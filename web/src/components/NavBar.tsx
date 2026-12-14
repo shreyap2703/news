@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import { Link, NavLink, matchPath, useLocation, useNavigate } from 'react-router'
 import { displayName, useAuth } from '../auth.ts'
 import { BRIEFING_SETTINGS_ID, useBriefingMenu } from '../briefingMenu.ts'
 import { searchFrom } from '../filters.ts'
 import { useLanguage } from '../language.ts'
+import { addRecentSearch, isSearchHistoryKey, loadSearchHistory, saveSearchHistory } from '../searchHistory.ts'
 import NavLanguage from './NavLanguage.tsx'
 import NavTheme from './NavTheme.tsx'
 import ProfileMenu from './ProfileMenu.tsx'
@@ -29,7 +30,12 @@ export default function NavBar() {
   const [searchValue, setSearchValue] = useState(() => searchFrom(location.state))
   const [searchPage, setSearchPage] = useState(pathname)
   const [scrolled, setScrolled] = useState(false)
+  const [history, setHistory] = useState(() => loadSearchHistory())
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const historyId = useId()
   const searchRef = useRef<HTMLInputElement>(null)
+  const matchingSearches = history.entries.filter((entry) => entry.toLocaleLowerCase().includes(searchValue.trim().toLocaleLowerCase()))
+  const showHistory = historyOpen && (matchingSearches.length > 0 || history.error)
 
   // The box shows the search on screen: it empties when another page opens, and shows the search that brought the
   // reader to the headlines page from another page.
@@ -52,6 +58,16 @@ export default function NavBar() {
   }, [])
 
   useEffect(() => {
+    const syncHistory = (event: StorageEvent) => {
+      if (isSearchHistoryKey(event.key)) {
+        setHistory(loadSearchHistory())
+      }
+    }
+    window.addEventListener('storage', syncHistory)
+    return () => window.removeEventListener('storage', syncHistory)
+  }, [])
+
+  useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || menuOpen) return
       const target = event.target
@@ -64,9 +80,20 @@ export default function NavBar() {
     return () => document.removeEventListener('keydown', focusSearch)
   }, [menuOpen])
 
-  const handleSearch = () => {
-    const trimmed = searchValue.trim()
+  const updateHistory = (entries: string[]) => {
+    if (saveSearchHistory(entries)) {
+      setHistory({ entries, error: false })
+      return true
+    }
+    setHistory((previous) => ({ ...previous, error: true }))
+    return false
+  }
+
+  const handleSearch = (query: string) => {
+    const trimmed = query.trim()
     setSearchValue(trimmed)
+    const saved = !trimmed || updateHistory(addRecentSearch(history.entries, trimmed))
+    setHistoryOpen(!saved)
     if (pathname === '/') {
       window.dispatchEvent(new CustomEvent('news-search', { detail: trimmed }))
     } else if (trimmed) {
@@ -109,7 +136,17 @@ export default function NavBar() {
 
       <div className="navbar-actions">
         {showSearch && (
-          <form className="navbar-search" role="search" onSubmit={(event) => { event.preventDefault(); handleSearch() }}>
+          <form className="navbar-search" role="search" onSubmit={(event) => { event.preventDefault(); handleSearch(searchValue) }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setHistoryOpen(false)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && showHistory) {
+                event.stopPropagation()
+                setHistoryOpen(false)
+                searchRef.current?.focus()
+              }
+            }}>
             {showMenuButton && (
               <button
                 ref={menuButtonRef}
@@ -136,9 +173,44 @@ export default function NavBar() {
                 enterKeyHint="search"
                 value={searchValue}
                 onChange={(event) => setSearchValue(event.target.value)}
+                onFocus={() => setHistoryOpen(true)}
+                onClick={() => setHistoryOpen(true)}
                 placeholder={t('search')}
                 aria-label={t('searchNews')}
+                aria-controls={showHistory ? historyId : undefined}
+                autoComplete="off"
               />
+              {showHistory && (
+                <div id={historyId} className="search-history" aria-label={t('recentSearches')}>
+                  {matchingSearches.length > 0 && (
+                    <>
+                      <div className="search-history-header">
+                        <span>{t('recentSearches')}</span>
+                        <button type="button" onClick={() => {
+                          if (updateHistory([])) setHistoryOpen(false)
+                          searchRef.current?.focus()
+                        }}>{t('clearSearchHistory')}</button>
+                      </div>
+                      <ul className="search-history-list">
+                        {matchingSearches.map((entry) => (
+                          <li key={entry}>
+                            <button type="button" className="search-history-query" onClick={() => handleSearch(entry)}>
+                              <span aria-hidden="true">◷</span><span>{entry}</span>
+                            </button>
+                            <button type="button" className="search-history-remove"
+                              aria-label={t('removeRecentSearch').replace('{query}', entry)}
+                              onClick={() => {
+                                updateHistory(history.entries.filter((item) => item !== entry))
+                                searchRef.current?.focus()
+                              }}>×</button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {history.error && <p className="search-history-error" role="alert">{t('searchHistoryError')}</p>}
+                </div>
+              )}
             </div>
           </form>
         )}

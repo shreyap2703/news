@@ -842,6 +842,86 @@ select {
   color: var(--text-muted);
 }
 
+.search-history {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: -1px;
+  left: -1px;
+  z-index: 20;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 14px 30px -12px rgba(2, 6, 23, 0.55);
+}
+
+.search-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.search-history button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.search-history-header button {
+  color: var(--accent-soft);
+}
+
+.search-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-history-list li {
+  display: flex;
+  align-items: center;
+}
+
+.search-history-query {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.55rem 0.5rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.search-history-query > span:first-child {
+  color: var(--text-muted);
+}
+
+.search-history .search-history-remove {
+  flex-shrink: 0;
+  padding: 0.4rem 0.65rem;
+  font-size: 1.15rem;
+}
+
+.search-history button:hover,
+.search-history button:focus-visible {
+  background: var(--surface-raised);
+}
+
+.search-history-error {
+  margin: 0.3rem 0.5rem;
+  color: var(--text);
+  font-size: 0.8rem;
+}
+
 .navbar-account {
   display: flex;
   align-items: center;

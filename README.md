@@ -514,6 +514,8 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
 - Briefing emails send the reader's email address and the briefing (headlines, links, and teasers) to EmailJS, or
   Resend, which delivers them. To email a briefing on request, the browser sends its Supabase session to this app's
   API, which uses it to check the reader with Supabase and read their preferences, and never stores it.
+- Recent searches are stored in the browser's local storage on this device, not synced to an account. Use the search
+  dropdown to remove individual searches or clear all of them.
 - This project runs locally. Public hosting requires deploying it to a hosting provider and configuring any required
   secrets there.
 
