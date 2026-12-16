@@ -24,6 +24,7 @@ React fits this app well:
 ```text
 Browser ── React app (web/) ──/api──▶ FastAPI (api/) ──▶ Publishers' RSS feeds (Google News RSS as backup)
                  │                                  ├──▶ NVIDIA API (optional Ask AI answers)
+                 │                                  ├──▶ EmailJS (optional briefing emails) and Supabase (who they go to)
                  │                                  └──▶ OpenAI API (optional AI briefing)
                  └────────────────────────────────────▶ Supabase (optional accounts and profiles)
 ```
@@ -52,6 +53,7 @@ sends it only the interests it needs (sections, followed topics, city, and what 
 │   ├── recommendations.py        The For you feed: a reader's sections, followed topics, and city combined into one list
 │   ├── ask.py                    Ask AI: answers questions about an article with an NVIDIA model
 │   ├── translation.py            Hindi and Telugu translations of stories and Ask AI answers, with an NVIDIA model
+│   ├── email_delivery.py         Briefing emails through EmailJS (or Resend): on request, and daily while the server runs
 │   ├── briefing.py               Optional OpenAI briefing
 │   ├── models.py                 Request/response schemas (camelCase JSON)
 │   └── fallback_headlines.json   Backup headlines used when the live feed is unavailable
@@ -62,8 +64,8 @@ sends it only the interests it needs (sections, followed topics, city, and what 
 │   ├── src/
 │   │   ├── main.tsx              Entry point: router, auth provider, and briefing menu provider
 │   │   ├── App.tsx               Navigation bar and page routes
-│   │   ├── pages/                NewsPage (headlines dashboard), RecommendationsPage (For you), AuthPage (log in, sign up), ProfilePage, SettingsPage, WelcomePage (reading preferences)
-│   │   ├── components/           NavBar, ProfileMenu, AuthProvider, BriefingMenuProvider, AccountPage, Sidebar, StoryCarousel, AskAi, BriefingPanel, Status
+│   │   ├── pages/                NewsPage (headlines dashboard), RecommendationsPage (For you), AuthPage (log in, sign up), ProfilePage, SettingsPage, WelcomePage (reading preferences), BriefingPage (Your Briefing, its email button, and the preview)
+│   │   ├── components/           NavBar, ProfileMenu, AuthProvider, BriefingMenuProvider, AccountPage, Sidebar, StoryCarousel, AskAi, BriefingPanel, EmailBriefingButton, Status
 │   │   ├── api.ts                Typed client for the /api endpoints
 │   │   ├── filters.ts            Sidebar filter options, kept across page reloads in session storage
 │   │   ├── supabase.ts           Supabase client and profile queries
@@ -73,6 +75,7 @@ sends it only the interests it needs (sections, followed topics, city, and what 
 │   │   ├── types.ts              API response types
 │   │   └── index.css             Dark theme (ported from the Streamlit custom CSS)
 │   └── vite.config.ts            Dev server and /api proxy
+├── .env.example                  Template for .env: the API server's own settings, such as the email service's keys
 └── requirements.txt              Python dependencies
 ```
 
@@ -107,8 +110,9 @@ npm run dev
 ```
 
 Open http://localhost:5173. UI changes hot-reload, and `scripts/dev_api.py` restarts the API whenever a file in
-`api/` changes. Stop either server with Ctrl+C. (The script runs uvicorn and restarts it by ending its process, because
-`uvicorn --reload` on Windows can hang when the server has no console of its own, leaving the old code running.)
+`api/` or the `.env` settings file changes. Stop either server with Ctrl+C. (The script runs uvicorn and restarts it by
+ending its process, because `uvicorn --reload` on Windows can hang when the server has no console of its own, leaving
+the old code running.)
 
 If `.venv` and `web/node_modules` already exist, skip the setup commands: activate the virtual environment, then run
 only `python scripts/dev_api.py` and `npm run dev`.
@@ -155,8 +159,14 @@ not set up yet. To turn accounts on:
 To require email verification, enable **Confirm email** under **Authentication → Sign In / Providers → Email** in
 Supabase. The server-side setting is what enforces verification; the app cannot enforce it by itself. After sign-up,
 readers see a check-your-email screen and can request another confirmation link. The link opens `/welcome` after
-confirmation. Supabase's built-in email service is rate-limited and meant for testing; for real use, configure custom
-SMTP and add the public site's URL to Supabase's allowed redirect URLs.
+confirmation. While the app runs on `localhost`, that link opens only on the same computer, and the check-your-email
+screen says so; opening it on a phone still confirms the address, but the page cannot load there. Signing up again
+with an address that already has an account says so, because Supabase sends such an address no email. Supabase's
+built-in email service is meant for testing: it sends at most 2 emails an hour per project (sign-up confirmations,
+resent links, and password resets together) and only to members of the project's team. For real use, configure custom
+SMTP under **Authentication → Emails → SMTP Settings** (for example Gmail, with an
+[app password](https://myaccount.google.com/apppasswords)), which sends to any address and raises the limit to 30 an
+hour, and add the public site's URL to Supabase's allowed redirect URLs.
 
 **Forgot password?** on the log in page opens `/forgot-password`, which asks Supabase to email a reset link. The link
 opens `/reset-password` signed in, where the reader chooses a new password (at least 8 characters, typed twice). An
@@ -165,38 +175,81 @@ expired or already-used link shows a message with a way to request another. The 
 Emails → Reset Password** in Supabase. For privacy, the app says the link was sent whether or not the email has an
 account.
 
-The account menu's **Your Briefing** page shows saved email preferences and a live preview of up to five personalized
-headlines from the past 24 hours. Email delivery requires the server and scheduler setup below.
+The account menu's **Your Briefing** page shows saved email preferences, an **Email me today’s briefing** button, and
+a live preview of up to five personalized headlines from the past 24 hours. Sending email needs the setup below.
 
-## Set up daily briefing emails
+## Set up briefing emails
 
-The existing preferences save opt-in, time, days, and an IANA time zone. Readers who enabled email before time zones
-were added must edit their preferences and save a time zone before they can receive a briefing. Confirmed email
-addresses only are eligible. The email contains up to five personalized headlines, publisher links, and an unsubscribe
-link; opening that link asks for confirmation before changing preferences.
+A briefing email has up to five personalized headlines from the past 24 hours, picked from the reader's interests the
+way the **For you** page picks them. It is laid out like a news newsletter in the website's colors: the top pick with a
+large photo, then the other stories with thumbnails (when the publisher's feed has photos), each with its publisher, why
+it was picked, and a short teaser. Email apps that follow the device's dark mode (Apple Mail, Outlook, Samsung Email)
+switch it to the website's dark colors; Gmail's phone apps darken emails in their own way instead, and Gmail on a
+computer shows them light. It is sent:
 
-1. Run [`supabase/migrations/20261127120000_briefing_delivery.sql`](supabase/migrations/20261127120000_briefing_delivery.sql)
-   in the Supabase SQL Editor. Its delivery table and recipient functions are restricted to the service role.
-2. Set up Resend and verify your sending domain. Deploy the API at a public HTTPS origin before sending email.
-3. Configure these environment variables **on the server only**, never in `web/.env.local` or frontend code:
-   - `SUPABASE_URL`: the project's HTTPS origin.
-   - `SUPABASE_SERVICE_ROLE_KEY`: its service-role key.
-   - `RESEND_API_KEY`: the Resend API key.
-   - `BRIEFING_FROM`: a verified sender, for example `Daily Pulse <news@example.com>`.
-   - `PUBLIC_APP_URL`: the public HTTPS origin, without a path.
-   - `BRIEFING_UNSUBSCRIBE_SECRET`: a randomly generated secret of at least 32 bytes. Keep it stable or old
-     unsubscribe links stop working. The running API also needs the Supabase variables and this secret.
-4. Configure your hosting provider to run `python -m api.email_delivery` every 5 minutes with these variables.
-   Installing `requirements.txt` supplies time-zone data. No email will be sent until the migration, credentials,
-   public deployment, and scheduler are all in place.
+- **On request:** **Your Briefing → Email me today’s briefing** (also on the preview page) sends it straight away to
+  the confirmed email address of the signed-in account, never to any other address. A reader can ask once a minute.
+- **Daily:** readers who turn on **Daily briefing email** in their preferences, with a time, days, and a time zone,
+  get it within 15 minutes after that time. The API server sends these itself while it runs, checking every 5 minutes.
+  Daily emails include an unsubscribe link, which asks for confirmation before it turns them off.
 
-Each run selects eligible readers within 15 minutes after their scheduled local time. If the scheduler is down for
-that entire window, or a time does not exist due to a daylight-saving transition, that day's email is skipped.
-A database claim and Resend idempotency key prevent duplicate sends; a timeout or crash after a claim is not retried
-automatically because delivery may already have occurred. Monitor the job's non-zero exit status and the restricted
-`briefing_deliveries` table (`claimed`, `sent`, or `uncertain`); `sent` means Resend accepted the request, not that
-the message reached an inbox. Review uncertain claims rather than blindly resending. Test with a separate opted-in
-account and verified recipient before enabling the scheduler for users.
+Emails go through [EmailJS](https://www.emailjs.com), which sends them from the Gmail (or other) mailbox you connect to
+it, so no mail server or domain of your own is needed. Its free plan sends 200 emails a month. The API server calls
+EmailJS with your account's private key; the browser never sees the keys.
+
+1. **EmailJS service:** sign up at [emailjs.com](https://www.emailjs.com). Under **Email Services**, add a service (for
+   example Gmail) and connect your mailbox. Note its **Service ID**.
+2. **Template:** under **Email Templates**, create a template with:
+   - **Subject:** `{{subject}}`
+   - **To Email:** `{{to_email}}`, replacing the `{{email}}` a new template starts with
+   - **From Name:** `The Daily Pulse`
+   - **Content:** only `{{{message_html}}}`, with three braces on each side so that the briefing's HTML is used as
+     written (switch the content editor to its code view, if it has one, to replace the sample text).
+
+   Save it and note its **Template ID**.
+3. **Keys and server access:** under **Account**, note the **Public Key** and **Private Key**. Under
+   **Account → Security**, allow API calls from servers (**Server-side**, or **Hybrid**); the default allows only
+   browsers and turns the API server away. Server-side also means only a request with your private key can use the
+   template.
+4. **`.env`:** copy [`.env.example`](.env.example) to `.env` in the project root (git ignores it) and fill in
+   `EMAILJS_SERVICE_ID`, `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, `EMAILJS_PRIVATE_KEY`, `SUPABASE_URL` and
+   `SUPABASE_PUBLISHABLE_KEY` (the same values as `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in
+   `web/.env.local`), and `PUBLIC_APP_URL` (`http://localhost:5173` while developing). With the publishable key and the
+   reader's session, the server checks who is asking and reads only that reader's preferences, as the browser does.
+   Keep the EmailJS private key on the server: never put it in `web/.env.local` or the frontend.
+5. **Save `.env`.** `python scripts/dev_api.py` restarts the API when `.env` changes; restart a server started any other
+   way. Its console then shows `Briefing emails: on request only, through EmailJS` (or which settings are still
+   missing), and **Your Briefing** enables the button.
+6. **Daily emails:** run [`supabase/migrations/20261127120000_briefing_delivery.sql`](supabase/migrations/20261127120000_briefing_delivery.sql)
+   in the Supabase SQL Editor (it adds the delivery table and the recipient functions, which only the secret key can
+   use). Then add to `.env` the project's secret key (`sb_secret_...`, from **Settings → API Keys**, creating one if
+   there is none) as `SUPABASE_SERVICE_ROLE_KEY`, and `BRIEFING_UNSUBSCRIBE_SECRET` (generate one with
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`, and keep it: changing it breaks the unsubscribe
+   links in emails already sent). The secret key bypasses Row Level Security, so it too must stay on the server. The
+   console then shows `Briefing emails: on, through EmailJS`.
+
+Daily emails need the API server running at the reader's time: if it is stopped for that whole 15-minute window, or
+the time does not exist because of a daylight-saving change, that day's email is skipped. Links in the emails point to
+`PUBLIC_APP_URL`, so with `http://localhost:5173` they work only on this computer; for readers elsewhere, deploy the
+app at a public HTTPS address and set that instead. Every confirmed account that turns on the daily email gets one,
+sent from the mailbox connected to EmailJS.
+
+Each daily email is claimed in the `briefing_deliveries` table before it is sent, so a reader gets at most one a day,
+even when several servers or runs overlap. When the email service refuses an email, the claim is dropped and a later
+check in the window tries again. When its answer does not arrive (a timeout), the claim is marked `uncertain` and not
+retried, because the email may have gone out; review such claims rather than resending blindly. `sent` means the
+service accepted the email, not that it reached the inbox.
+
+**Sending daily emails from a scheduler instead:** set `BRIEFING_SCHEDULER=off` for the API server and run
+`python -m api.email_delivery` every 5 minutes with the same settings; it reads `.env` too, and exits with a non-zero
+status when an email failed. **Resend instead of EmailJS:** a deployment with its own verified domain can leave the
+`EMAILJS_` settings empty and set `RESEND_API_KEY` and `BRIEFING_FROM` (a verified sender, for example
+`Daily Pulse <news@example.com>`); Resend emails also carry a one-click unsubscribe header.
+
+**A test briefing without the app or Supabase:** `python -m api.email_delivery --test-to you@example.com` sends one
+briefing straight away through the email service in `.env`, with `[Test]` in its subject. Choose its stories with
+`--sections` (section ids, default `world,india`), `--topics`, and `--cities`, each comma-separated. With only
+`RESEND_API_KEY` set, it uses Resend's test sender, which delivers only to the Resend account's own address.
 
 The share icon copies a story link directly to the clipboard. Shared links open a Daily Pulse story page and include
 the available summary and image; recipients need a public deployment, since a localhost link only works on the sender's
@@ -280,7 +333,7 @@ the bundle at build time, so rebuild after changing them.
 | `web/` | `npm run build`                                    | Type-check and build the production bundle to `web/dist` |
 | `web/` | `npm run lint`                                     | Lint the frontend with Oxlint                            |
 | `web/` | `npm run preview`                                  | Preview the production build (also proxies `/api`)       |
-| root   | `python scripts/dev_api.py`                        | Run the API, restarting it when `api/` changes           |
+| root   | `python scripts/dev_api.py`                        | Run the API, restarting it when `api/` or `.env` changes |
 
 ## API
 
@@ -297,6 +350,9 @@ Interactive documentation is available at http://localhost:8000/docs while the A
 | GET    | `/api/recommendations` | The **For you** feed (see [Recommendations](#recommendations-for-you)). Query: `section` (section ids, in the reader's order), `topic` (topics to follow), `city` (optional; up to 10 cities or states, each searched by the part before a comma), `mute` (topics to leave out), `hideSource` (publishers to leave out), `hours` (1–720, default 24), `limit` (1–50, default 30), `refresh` (`true` clears the cache). Repeat `section`, `topic`, `city`, `mute`, and `hideSource` for each value. Needs at least one known section, a topic, or a city (otherwise 400). Returns `{hours, articles, usingFallback}`; each article has a `reason` `{kind, label, sectionId}`, where `kind` is `topic`, `section`, or `city`. |
 | POST   | `/api/news/ask`   | Ask AI (see [Set up Ask AI](#set-up-ask-ai-nvidia)). Body `{"url", "question", "history", "language"}`: `url` is an article `url` from a recent `/api/news` or `/api/recommendations` response (other URLs get a 404), `question` is up to 1,000 characters, `history` lists earlier `{"role", "content"}` messages, with `role` either `"user"` or `"assistant"`, and `language` is `en` (the default: answers in the language of the question), `hi`, or `te`. Streams the answer as plain text. Returns 503 when `NVIDIA_API_KEY` is not set, and 502 with an explanation when the NVIDIA API refuses the request. |
 | POST   | `/api/briefing`   | Body `{"category", "hours", "limit", "apiKey"}`. Summarizes up to 20 current headlines with `gpt-4.1-mini` using the caller's own key and returns `{"briefing": "<markdown>"}`. |
+| GET    | `/api/briefing/email/status` | `{configured, dailyEmails}`: whether this server can email briefings on request, and whether it is sending the daily ones (see [Set up briefing emails](#set-up-briefing-emails)). |
+| POST   | `/api/briefing/email` | Emails the signed-in reader today's briefing. Header `Authorization: Bearer <Supabase access token>`; the email goes only to that account's confirmed address. Returns `{sentTo}`. Returns 401 for a missing or expired session, 403 for an unconfirmed address, 429 within a minute of the reader's last request, 503 when emails are not set up, and 502 with the email service's explanation when it refuses. |
+| GET, POST | `/api/briefing/unsubscribe` | The unsubscribe link in daily emails. Query: `token` (signed). GET asks for confirmation; POST turns the daily email off. |
 
 Accounts do not use this API; the browser calls Supabase directly.
 
@@ -455,6 +511,9 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
   article.
 - Supabase Auth stores account passwords (hashed) and issues the session, which the browser keeps in local storage.
   Profiles live in the Supabase `profiles` table, and Row Level Security limits each user to their own row.
+- Briefing emails send the reader's email address and the briefing (headlines, links, and teasers) to EmailJS, or
+  Resend, which delivers them. To email a briefing on request, the browser sends its Supabase session to this app's
+  API, which uses it to check the reader with Supabase and read their preferences, and never stores it.
 - Recent searches are stored in the browser's local storage on this device, not synced to an account. Use the search
   dropdown to remove individual searches or clear all of them.
 - This project runs locally. Public hosting requires deploying it to a hosting provider and configuring any required
@@ -495,8 +554,44 @@ The Streamlit app (`app.py`) has been replaced. It is still in git history: `git
 - **Ask AI says "Unknown story. Refresh the headlines, then ask again."** The API server restarted since the
   headlines loaded, and it keeps the list of stories it can answer about in memory. Click **Refresh headlines** (or
   **Refresh recommendations** on the **For you** page).
+- **Your Briefing says "Briefing emails aren’t set up on this server yet".** The API server's console says which
+  settings are still missing when it starts. Add them to `.env` (see
+  [Set up briefing emails](#set-up-briefing-emails)); `scripts/dev_api.py` restarts the API when you save it, and a
+  server started any other way needs a restart. Then reload the page.
+- **Your Briefing says "This server isn’t sending the daily emails right now".** The server emails briefings on request
+  only. Its console says what the daily emails still need: usually step 6 of
+  [Set up briefing emails](#set-up-briefing-emails), or `BRIEFING_SCHEDULER=off` is set.
+- **"EmailJS did not send the email (HTTP 403: API calls are disabled for non-browser applications)"**, or "A Private
+  Key was provided, but API access is disabled for this account". In the EmailJS dashboard, open
+  **Account → Security** and allow API calls from servers (**Server-side** or **Hybrid**).
+- **"EmailJS did not send the email (HTTP 400: The Public Key is invalid…)"**, or another ID or key. Copy the IDs and
+  keys from the EmailJS dashboard into `.env` again.
+- **"EmailJS did not send the email (HTTP 422: The recipients address is empty)".** The template's **To Email** must be
+  `{{to_email}}`; a new template starts with `{{email}}`.
+- **The briefing email shows HTML code, or is empty.** The template's content must be exactly `{{{message_html}}}`,
+  with three braces on each side, and its subject `{{subject}}` and To Email `{{to_email}}`.
+- **EmailJS reports that the Gmail connection was revoked or has expired.** Reconnect the service under
+  **Email Services** in the EmailJS dashboard.
+- **"Supabase did not accept SUPABASE_PUBLISHABLE_KEY" (or SUPABASE_SERVICE_ROLE_KEY).** Copy that key from
+  **Settings → API Keys** into `.env` again: the publishable key (`sb_publishable_...`, as in `web/.env.local`) or the
+  secret key (`sb_secret_...`).
+- **"SUPABASE_SERVICE_ROLE_KEY cannot read the data briefing emails need".** That setting holds the publishable key;
+  use the project's secret key (`sb_secret_...`) there.
+- **"Supabase is missing the tables that briefing emails need".** Run
+  `supabase/migrations/20261127120000_briefing_delivery.sql` in the Supabase SQL Editor.
+- **A daily email did not arrive.** The API server must be running within 15 minutes after the reader's time, with
+  **Daily email** on and a time zone saved; its console reports problems. Check the spam folder too. A reader gets at
+  most one daily email a day: once today's row in `briefing_deliveries` says `sent` or `uncertain`, no other is sent
+  until tomorrow.
 - **The confirmation link opens http://localhost:3000 or another wrong address.** Set the **Site URL** and
   **Redirect URLs** in Supabase (step 3 of [Set up accounts](#set-up-accounts-supabase)).
+- **The confirmation link shows "page not found" or "can't connect" on a phone.** The link leads to the address the
+  app was opened at, and on a phone `localhost` is the phone itself. Supabase confirms the address before it opens the
+  page, so log in on the computer that runs the app; open later links there.
+- **No confirmation email arrives.** Supabase's built-in email service sends at most 2 emails an hour per project,
+  and only to members of the project's team ("Email address not authorized" for anyone else); set up custom SMTP to
+  lift both limits (see [Set up accounts](#set-up-accounts-supabase)). An address that is already confirmed gets no
+  more confirmation emails: log in instead.
 - **Sign-up fails with "Database error saving new user", or the profile page says "The profiles table was not
   found".** The SQL migration has not been run in this Supabase project, or it failed. Run it in the SQL Editor.
 - **The welcome or profile page says "The profiles table has no preferences column yet".** Run

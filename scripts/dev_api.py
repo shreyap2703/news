@@ -1,4 +1,5 @@
-"""Run the API for development, restarting it whenever a file in api/ changes or the server stops unexpectedly.
+"""Run the API for development, restarting it whenever a file in api/ or the .env settings change, or the server stops
+unexpectedly.
 
 uvicorn's own --reload stops the server on Windows with a console Ctrl+C event, which never arrives when the server
 has no console of its own (a background job, some IDE terminals); the reload then hangs and the old code keeps running.
@@ -15,19 +16,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WATCHED = ROOT / "api"
+# Settings such as the email service's keys, which the API reads when it starts.
+ENV_FILE = ROOT / ".env"
 POLL_SECONDS = 1.0
 # A server that stops sooner than this after starting is treated as failing to start rather than crashing.
 CRASH_LOOP_SECONDS = 10.0
 
 
 def snapshot() -> dict[Path, float]:
+    code = [path for path in WATCHED.rglob("*") if path.suffix in {".py", ".json"} and "__pycache__" not in path.parts]
     files = {}
-    for path in WATCHED.rglob("*"):
-        if path.suffix in {".py", ".json"} and "__pycache__" not in path.parts:
-            try:
-                files[path] = path.stat().st_mtime
-            except OSError:
-                pass  # Deleted while we were looking; the next snapshot notices.
+    for path in [*code, ENV_FILE]:
+        try:
+            files[path] = path.stat().st_mtime
+        except OSError:
+            pass  # Deleted while we were looking, or no .env yet; the next snapshot notices.
     return files
 
 
@@ -47,7 +50,7 @@ def stop(server: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run the API and restart it when api/ changes.")
+    parser = argparse.ArgumentParser(description="Run the API and restart it when api/ or .env changes.")
     parser.add_argument("--port", type=int, default=8000)
     port = parser.parse_args().port
 
@@ -56,7 +59,7 @@ def main() -> None:
     # Set when the server failed straight away (a syntax error, say): it waits for the next change instead of failing
     # over and over.
     waiting = False
-    print(f"Watching {WATCHED} for changes.", flush=True)
+    print(f"Watching {WATCHED} and {ENV_FILE.name} for changes.", flush=True)
     try:
         while True:
             time.sleep(POLL_SECONDS)

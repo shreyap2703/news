@@ -91,6 +91,11 @@ export async function signUp(email: string, password: string, fullName: string):
     },
   })
   if (error) throw await toAuthError(error)
+  // When email confirmation is on, Supabase answers a sign-up for an address that already has an account as if the
+  // account were new, without emailing anyone; only the missing identities give it away.
+  if (data.user?.identities?.length === 0) {
+    throw Object.assign(new Error('User already registered'), { code: 'user_already_exists' })
+  }
   return data.session !== null
 }
 
@@ -125,6 +130,14 @@ export async function logOut(): Promise<void> {
   const supabase = await getSupabase()
   const { error } = await supabase.auth.signOut({ scope: 'local' })
   if (error) console.warn('Signed out locally, but Supabase could not revoke the session:', error.message)
+}
+
+/** The signed-in user's access token (renewed first if it has expired), for requests to the app's own API. */
+export async function accessToken(): Promise<string | null> {
+  const supabase = await getSupabase()
+  const { data, error } = await supabase.auth.getSession()
+  if (error) throw await toAuthError(error)
+  return data.session?.access_token ?? null
 }
 
 /** Permanently deletes the current authenticated account and its dependent data. */

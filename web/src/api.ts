@@ -39,12 +39,12 @@ async function readErrorDetail(response: Response): Promise<string> {
 }
 
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (init.body) headers.set('Content-Type', 'application/json')
   let response: Response
   try {
-    response = await fetch(path, {
-      ...init,
-      headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
-    })
+    response = await fetch(path, { ...init, headers })
   } catch (error) {
     if (init.signal?.aborted) throw error
     throw new Error('Could not reach the news API. Make sure the backend server is running.', { cause: error })
@@ -139,6 +139,29 @@ export function createBriefing(
     body: JSON.stringify({ category, hours, limit, apiKey }),
     signal,
   })
+}
+
+export interface BriefingEmailStatus {
+  /** Whether this server can send briefing emails. */
+  configured: boolean
+  /** Whether this server sends the daily emails while it runs. */
+  dailyEmails: boolean
+}
+
+export function fetchBriefingEmailStatus(signal?: AbortSignal): Promise<BriefingEmailStatus> {
+  return request<BriefingEmailStatus>('/api/briefing/email/status', { signal })
+}
+
+/**
+ * Emails the signed-in reader today's briefing and resolves to the address it went to. The server sends it only to
+ * the confirmed address of the account the access token belongs to.
+ */
+export async function emailBriefing(accessToken: string): Promise<string> {
+  const { sentTo } = await request<{ sentTo: string }>('/api/briefing/email', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  return sentTo
 }
 
 export interface ArticleQuestion {

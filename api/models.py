@@ -81,6 +81,15 @@ class BriefingResponse(ApiModel):
     briefing: str
 
 
+class BriefingEmailStatus(ApiModel):
+    configured: bool = Field(description="Whether this server can send briefing emails.")
+    daily_emails: bool = Field(description="Whether this server sends the daily emails while it runs.")
+
+
+class BriefingEmailSent(ApiModel):
+    sent_to: str
+
+
 class AskMessage(ApiModel):
     """An earlier question or answer in the conversation about an article."""
 
